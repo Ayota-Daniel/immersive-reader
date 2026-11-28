@@ -92,6 +92,7 @@ fn serve_reader(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http::
 struct CoverOut {
     thumb: String,
     pages: u32,
+    meta: books::meta::Meta,
 }
 
 /// Fabrique la couverture d'un livre de la bibliothèque (le livre est refermé aussitôt).
@@ -103,14 +104,16 @@ async fn make_cover(state: State<'_, AppState>, key: String, path: String) -> Re
         let jpeg = book.cover_jpeg(300).map_err(|e| e.code.to_string())?;
         let thumb = lib.save_cover(&key, &jpeg).ok_or("cover")?;
         let pages = book.pages as u32;
-        let t2 = thumb.clone();
+        let meta = book.meta();
+        let (t2, m2) = (thumb.clone(), meta.clone());
         lib.update(&key, move |r| {
             r.thumb = Some(t2);
+            r.meta = Some(m2);
             if r.pages == 0 {
                 r.pages = pages;
             }
         });
-        Ok(CoverOut { thumb, pages })
+        Ok(CoverOut { thumb, pages, meta })
     })
     .await?
 }
@@ -124,13 +127,32 @@ fn library_all(state: State<'_, AppState>) -> Vec<Record> {
 #[tauri::command]
 fn library_put(state: State<'_, AppState>, rec: Record) {
     // La couverture est gérée par Rust : on ne laisse pas une ancienne copie de la fiche l'effacer.
-    let thumb = state.lib.get(&rec.key).and_then(|r| r.thumb);
+    let old = state.lib.get(&rec.key);
     let mut rec = rec;
-    if rec.thumb.is_none() {
-        rec.thumb = thumb;
+    if let Some(old) = old {
+        if rec.thumb.is_none() {
+            rec.thumb = old.thumb;
+        }
+        if rec.meta.is_none() {
+            rec.meta = old.meta;
+        }
     }
     state.lib.put(rec);
 }
+/// Lit les informations d'un livre déjà dans la bibliothèque (fiches créées avant cette version).
+#[tauri::command]
+async fn book_meta(state: State<'_, AppState>, key: String, path: String) -> Result<books::meta::Meta, String> {
+    let lib = state.lib.clone();
+    blocking(move || {
+        let book = Book::open(Path::new(&path)).map_err(|e| e.code.to_string())?;
+        let meta = book.meta();
+        let m2 = meta.clone();
+        lib.update(&key, move |r| r.meta = Some(m2));
+        Ok(meta)
+    })
+    .await?
+}
+
 #[tauri::command]
 fn library_delete(state: State<'_, AppState>, key: String) {
     state.lib.delete(&key);
@@ -206,6 +228,47 @@ fn smoke_report(app: tauri::AppHandle, state: State<'_, AppState>, report: serde
     }
 }
 
+/// Auto-test : capture d'écran de la fenêtre (Hyprland + grim), enregistrée dans le dossier de test.
+/// Sans effet hors auto-test ou si ces outils manquent.
+#[tauri::command]
+async fn smoke_shot(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    let Some(dir) = state.smoke.clone() else { return Ok(()) };
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("bad name".into());
+    }
+    blocking(move || {
+        let pid = std::process::id() as i64;
+        let out = std::process::Command::new("hyprctl").args(["clients", "-j"]).output().ok()?;
+        let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        let c = clients.as_array()?.iter().find(|c| c["pid"].as_i64() == Some(pid))?;
+        let geom = format!("{},{} {}x{}", c["at"][0], c["at"][1], c["size"][0], c["size"][1]);
+        std::process::Command::new("grim").args(["-g", &geom]).arg(dir.join(format!("{name}.png"))).status().ok()
+    })
+    .await?;
+    Ok(())
+}
+
+/// Auto-test : fenêtre flottante d'une taille donnée (IMMERSIVE_SMOKE_SIZE=1480x960), pour des captures comparables.
+fn smoke_window_size(size: &str) {
+    let Some((w, h)) = size.split_once('x') else { return };
+    let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) else { return };
+    let pid = std::process::id() as i64;
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let Ok(out) = std::process::Command::new("hyprctl").args(["clients", "-j"]).output() else { return };
+        let Ok(clients) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { continue };
+        let Some(addr) = clients.as_array().and_then(|a| a.iter().find(|c| c["pid"].as_i64() == Some(pid))).and_then(|c| c["address"].as_str().map(String::from)) else { continue };
+        for lua in [
+            format!("hl.dispatch(hl.dsp.window.float({{ action = 'enable', window = 'address:{addr}' }}))"),
+            format!("hl.dispatch(hl.dsp.window.resize({{ x = {w}, y = {h}, exact = true, window = 'address:{addr}' }}))"),
+            format!("hl.dispatch(hl.dsp.window.move({{ x = 40, y = 40, exact = true, window = 'address:{addr}' }}))"),
+        ] {
+            let _ = std::process::Command::new("hyprctl").args(["eval", &lua]).output();
+        }
+        return;
+    }
+}
+
 /// Cherche un livre dans la ligne de commande (c'est ainsi que le système transmet un fichier double-cliqué).
 fn book_from_args(args: &[String], cwd: &Path) -> Option<String> {
     args.iter().skip(1).filter(|a| !a.starts_with('-') && library::is_book_name(a)).find_map(|a| {
@@ -272,6 +335,9 @@ pub fn run() {
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(760.0, 540.0)
                 .background_color(tauri::window::Color(0x2a, 0x1a, 0x12, 0xff));
+            if let (Some(_), Ok(size)) = (&smoke, std::env::var("IMMERSIVE_SMOKE_SIZE")) {
+                std::thread::spawn(move || smoke_window_size(&size));
+            }
             if smoke.is_some() {
                 // Profil séparé pour l'auto-test (réglages, stockage de la page).
                 win = win.data_directory(data.join("webview")).focused(false);
@@ -287,6 +353,7 @@ pub fn run() {
             library_all,
             library_put,
             library_delete,
+            book_meta,
             stat_book,
             scan_folder,
             pick_books,
@@ -294,7 +361,8 @@ pub fn run() {
             toggle_fullscreen,
             take_pending,
             smoke_config,
-            smoke_report
+            smoke_report,
+            smoke_shot
         ])
         .build(tauri::generate_context!())
         .expect("error while building Immersive Reader")

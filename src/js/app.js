@@ -53,7 +53,7 @@ window.Reader.start = function () {
     theme: 'day', desk: 'noyer', mug: true, paper: 0.2,
     lampPower: 1, lampWarmth: 0.4, lampRadius: 0.5, lampFollow: false, lampFlicker: false,
     sound: true, volume: 0.6,
-    sort: 'recent', libView: 'grid', folder: null, lastKey: null,   // tri, vue de la bibliothèque, dossier suivi, dernier livre lu
+    sort: 'recent', libTab: 'all', libMode: 'covers', folder: null, lastKey: null,   // tri, onglet et vue de la bibliothèque, dossier suivi, dernier livre lu
   };
   const prefs = Object.assign({}, DEFAULTS, store.get('prefs', {}));
   const savePrefs = () => store.set('prefs', prefs);
@@ -136,6 +136,7 @@ window.Reader.start = function () {
 
   /* ---------- Le livre ---------- */
   let current = null; // fiche du livre posé sur le bureau (ou du livre d'exemple)
+  let roomReady = Promise.resolve();   // chargement de la pièce 3D
   let saveTimer = 0;
   // Création de la scène 3D. Si WebGL n'est pas disponible, on affiche une explication au lieu de boutons inertes.
   let book;
@@ -191,12 +192,20 @@ window.Reader.start = function () {
   /** Met à jour la carte « Reprendre la lecture » posée à côté du livre fermé. */
   function updateResume() {
     body.classList.toggle('has-book', !!current);
-    if (!current || !book.source) return;
+    if (!current || !book.source) { if (F.room && F.room.ready) F.room.setNote(null); return; }
     const page = book.currentPage();
     const r = $('resume');
     r.querySelector('.k').textContent = t(page > 1 ? 'resume.k' : 'resume.new');
     r.querySelector('.t').textContent = book.source.title;
-    r.querySelector('.m').textContent = t('resume.page', { a: page + 1, b: book.source.pageCount });
+    const ch = chapterOf(current.meta, page);
+    r.querySelector('.m').textContent = ch >= 0 ? t('resume.chapter', { c: ch + 1, a: page + 1 }) : t('resume.page', { a: page + 1, b: book.source.pageCount });
+    if (F.room && F.room.ready) {
+      F.room.setNote({
+        kicker: t(page > 1 ? 'note.k' : 'note.new'),
+        title: current.sample ? book.source.title : describe(current).caption,
+        line: ch >= 0 ? t('resume.chapter', { c: ch + 1, a: page + 1 }) : t('resume.page', { a: page + 1, b: book.source.pageCount }),
+      });
+    }
   }
 
   // La progression est enregistrée 0,4 s après le dernier changement (pas à chaque image).
@@ -222,18 +231,19 @@ window.Reader.start = function () {
     const saved = store.get('book:' + rec.key, null);
     current = rec;
     await book.setBook(source, {
-      rtl: saved ? saved.rtl : rec.sample ? false : prefs.rtl,
+      rtl: saved ? saved.rtl : rec.sample ? false : rec.meta && typeof rec.meta.rtl === 'boolean' ? rec.meta.rtl : prefs.rtl,
       shift: saved ? saved.shift : false,
       page: saved ? saved.page : 0,
     });
-    $('title').textContent = source.title;
+    $('title').textContent = rec.sample ? source.title : describe(rec).caption;
     if (!rec.sample) { prefs.lastKey = rec.key; savePrefs(); }
     setView('home');
     updateResume();
     closeLibrary();
     scheduleSave();
     clearTimeout(placeBook.timer);
-    if (autoOpen) placeBook.timer = setTimeout(() => { if (current === rec && book.state === 'closed') book.open(); }, 850);
+    const travel = F.room && F.room.view > 0 ? F.room.view * 1600 + 500 : 850;   // revenir de l'étagère d'abord
+    if (autoOpen) placeBook.timer = setTimeout(() => { if (current === rec && book.state === 'closed') book.open(); }, travel);
   }
 
   /* ---------- Bibliothèque ---------- */
@@ -267,6 +277,7 @@ window.Reader.start = function () {
     }
     if (!quiet) toast(t(added === 1 ? 'lib.added1' : added ? 'lib.added' : 'lib.added0', { n: added }), 2600);
     renderGrid();
+    syncRoom();
     makeCovers();
     return out;
   }
@@ -279,16 +290,23 @@ window.Reader.start = function () {
     coverJob = true;
     (async () => {
       for (;;) {
-        const rec = shelf.find((r) => !r.thumb && !coverFailed.has(r.key));
+        const rec = shelf.find((r) => (!r.thumb || !r.meta) && !coverFailed.has(r.key));
         if (!rec) break;
         try {
           if (!rec.path) throw new Error('unreachable');
-          // Rust ouvre le livre, réduit la première page et l'enregistre en JPEG (la fiche est mise à jour par Rust).
-          const c = await invoke('make_cover', { key: rec.key, path: rec.path });
-          rec.thumb = c.thumb;
-          rec.pages = rec.pages || c.pages;
+          if (!rec.thumb) {
+            // Rust ouvre le livre, réduit la première page et l'enregistre en JPEG ; il lit aussi ses
+            // informations (série, résumé, chapitres). La fiche est mise à jour par Rust.
+            const c = await invoke('make_cover', { key: rec.key, path: rec.path });
+            rec.thumb = c.thumb;
+            rec.pages = rec.pages || c.pages;
+            rec.meta = c.meta;
+          } else rec.meta = await invoke('book_meta', { key: rec.key, path: rec.path });
           const card = document.querySelector('#grid li[data-key="' + CSS.escape(rec.key) + '"]');
-          if (card) (card.classList.contains('spine') ? paintSpine : paintCard)(card, rec);
+          if (card) paintCard(card, rec);
+          if (rec.key === selKey) renderDetail();
+          if (current === rec) updateResume();
+          if (F.room) F.room.refresh(rec);
         } catch (err) {
           coverFailed.add(rec.key);
           if (err && err.message !== 'unreachable') console.warn('cover', rec.name, err);
@@ -299,96 +317,204 @@ window.Reader.start = function () {
     })();
   }
 
-  /** Remplit une carte de la vue « couvertures » : image, titre, page atteinte, barre de progression. */
-  function paintCard(li, rec) {
-    const cover = li.querySelector('.cover');
-    cover.style.backgroundImage = coverUrl(rec);
-    cover.classList.toggle('blank', !rec.thumb);
-    li.querySelector('.name').textContent = rec.title || rec.name;
-    const done = rec.pages && rec.page >= rec.pages - 2;
-    li.querySelector('.meta').textContent = !rec.last || !rec.page ? (rec.pages ? t('lib.pages', { n: rec.pages }) : t('lib.unread')) : done ? t('lib.done') : t('resume.page', { a: rec.page + 1, b: rec.pages });
-    li.querySelector('.prog i').style.width = (rec.pages && rec.last ? Math.round((100 * (rec.page + 1)) / rec.pages) : 0) + '%';
-  }
-
-  /* Vue « étagère » : chaque livre est une tranche ; les tomes d'une même série partagent une couleur,
-     comme sur une vraie étagère. Palette : [couleur de fond, couleur du texte]. */
-  const SPINES = [['#f3efe6', '#26221d'], ['#1c1c1f', '#f1ece0'], ['#b3261e', '#fff3e4'], ['#1f3a5f', '#eef2f7'], ['#e07b28', '#231505'], ['#1f6f6b', '#eefaf7'], ['#e3b534', '#2a1f05'], ['#d4668a', '#fff7fa'], ['#2f5d3a', '#eef6ee'], ['#6b4a8a', '#f5eefb'], ['#8a8f98', '#16181b'], ['#7a3b24', '#fbeee2']];
   /** Devine la série et le numéro de tome à partir du nom (« Berserk Tome 03 » → Berserk, 3). */
   function seriesOf(rec) {
-    const title = (rec.title || rec.name).replace(/^\s*[\[(][^\])]*[\])]\s*/, ''); // retire un préfixe [groupe] en tête
+    const title = (rec.title || rec.name || '').replace(/^\s*[\[(][^\])]*[\])]\s*/, ''); // retire un préfixe [groupe] en tête
     const m = /^(.*?)[\s._-]*(?:tome|volume|vol\.?|t|v|#)?[\s._-]*0*(\d{1,3})\s*$/i.exec(title);
     return m && m[1].trim() ? { name: m[1].trim(), vol: m[2] } : { name: title, vol: '' };
   }
-  const spineColor = new Map();   // série → indice de couleur (attribué dans l'ordre, pour que deux voisines diffèrent)
-  /** Dessine une tranche : couleur de la série, épaisseur selon le nombre de pages, titre vertical, numéro de tome. */
-  function paintSpine(li, rec) {
+  /* État de lecture d'un livre : à lire, en cours, terminé — ou mis de côté par le lecteur (en pause, abandonné). */
+  const isDone = (r) => r.pages > 0 && r.last > 0 && r.page >= r.pages - 2;
+  const isStarted = (r) => r.last > 0 && r.page > 0;
+  function tabOf(r) {
+    if (r.status === 'hold' || r.status === 'dropped') return r.status;
+    return isDone(r) ? 'done' : isStarted(r) ? 'reading' : 'new';
+  }
+  const percentOf = (r) => (isDone(r) ? 100 : isStarted(r) && r.pages ? Math.round((100 * (r.page + 1)) / r.pages) : 0);
+  /** Chapitre (à partir de 0) de la page p, ou -1 si le livre n'est pas découpé en chapitres. */
+  function chapterOf(meta, p) {
+    const ch = meta && meta.chapters;
+    if (!ch || ch.length < 2) return -1;
+    let i = 0;
+    while (i + 1 < ch.length && ch[i + 1] <= p) i++;
+    return i;
+  }
+  /** Ce qu'on affiche d'un livre : titre principal, sous-titre (tome · auteur · année), genres. */
+  function describe(rec) {
+    const m = rec.meta || {};
     const s = seriesOf(rec);
-    let h = 0;
-    for (const ch of s.name.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const [bg, fg] = SPINES[(spineColor.has(s.name) ? spineColor.get(s.name) : h) % SPINES.length];
-    const open = li.querySelector('.open');
-    open.style.setProperty('--bg', bg);
-    open.style.setProperty('--fg', fg);
-    open.style.width = Math.round(Math.max(24, Math.min(50, 20 + (rec.pages || 180) * 0.085))) + 'px';
-    open.style.height = 158 + (h % 3) * 7 + 'px';
-    li.querySelector('.art').style.backgroundImage = coverUrl(rec);
-    li.querySelector('.peek').style.backgroundImage = coverUrl(rec);
-    li.querySelector('.name').textContent = s.name;
-    li.querySelector('.vol').textContent = s.vol;
-    const started = rec.last && rec.page > 0;
-    li.querySelector('.prog i').style.height = (started && rec.pages ? Math.round((100 * (rec.page + 1)) / rec.pages) : 0) + '%';
+    let title = m.series || m.title || s.name;
+    let sub = '';
+    const colon = title.indexOf(': ');
+    if (!m.series && colon > 0 && title.length > 40) { sub = title.slice(colon + 2); title = title.slice(0, colon); }
+    const vol = m.number || (m.series || m.title ? '' : s.vol);
+    const bits = [vol ? t('detail.vol', { n: vol }) : '', m.series && m.title ? m.title : sub, m.writer, m.year ? String(m.year) : ''].filter(Boolean);
+    const kind = /\.pdf$/i.test(rec.name || '') ? 'PDF' : 'CBZ';
+    const tags = m.genres && m.genres.length ? m.genres : [kind, rec.pages ? t('lib.pages', { n: rec.pages }) : ''].filter(Boolean);
+    return { title, vol, caption: vol ? title + ' · ' + vol : title, sub: bits.join(' · '), tags, summary: m.summary || '' };
+  }
+  const searchText = (rec) => { const m = rec.meta || {}; return [rec.title, rec.name, m.series, m.title, m.writer, (m.genres || []).join(' ')].join(' ').toLowerCase(); };
+
+  let selKey = null;   // livre dont la fiche est affichée à droite
+  /** Remplit une couverture de la grille. */
+  function paintCard(li, rec) {
+    const d = describe(rec);
+    const cover = li.querySelector('.cover');
+    cover.style.backgroundImage = coverUrl(rec);
+    cover.classList.toggle('blank', !rec.thumb);
+    cover.textContent = rec.thumb ? '' : d.caption;
+    li.querySelector('.cap').textContent = d.caption;
+    li.querySelector('.open').title = rec.title || rec.name;
+    const pct = percentOf(rec);
+    const prog = li.querySelector('.prog');
+    prog.classList.toggle('none', !pct);
+    prog.firstChild.style.width = pct + '%';
+    li.classList.toggle('sel', rec.key === selKey);
   }
 
-  /** Affiche la bibliothèque (filtrée par la recherche, triée, en couvertures ou en étagère). */
-  function renderGrid() {
-    const q = $('libSearch').value.trim().toLowerCase();
-    const list = shelf.filter((r) => !q || (r.title || r.name).toLowerCase().includes(q));
-    const byTitle = (a, b) => { const x = seriesOf(a), y = seriesOf(b); return collator.compare(x.name, y.name) || Number(x.vol) - Number(y.vol) || collator.compare(a.name, b.name); };
-    if (prefs.sort === 'title') list.sort(byTitle);
-    else if (prefs.sort === 'progress') {
-      const reading = (r) => (r.last && r.page > 0 && (!r.pages || r.page < r.pages - 2) ? 1 : 0);
-      list.sort((a, b) => reading(b) - reading(a) || (b.last || 0) - (a.last || 0) || collator.compare(a.title || a.name, b.title || b.name));
-    } else list.sort((a, b) => (b.last || 0) - (a.last || 0) || (b.added || 0) - (a.added || 0));
+  /** La fiche du livre choisi (panneau de droite). */
+  function renderDetail() {
+    const box = $('detail');
+    const rec = shelf.find((r) => r.key === selKey);
+    box.classList.toggle('empty', !rec);
+    if (!rec) return;
+    const d = describe(rec);
+    const cover = box.querySelector('.d-cover');
+    cover.style.backgroundImage = coverUrl(rec);
+    cover.classList.toggle('blank', !rec.thumb);
+    cover.textContent = rec.thumb ? '' : d.caption;
+    box.querySelector('.d-title').textContent = d.title;
+    box.querySelector('.d-sub').textContent = d.sub;
+    const ch = rec.meta && rec.meta.chapters;
+    const started = isStarted(rec) || isDone(rec);
+    box.querySelector('.d-where').textContent = ch && ch.length >= 2
+      ? t('detail.chapters', { a: isDone(rec) ? ch.length : started ? chapterOf(rec.meta, rec.page) + 1 : 0, b: ch.length })
+      : t('detail.pages', { a: isDone(rec) ? rec.pages : started ? rec.page + 1 : 0, b: rec.pages || '?' });
+    const pct = percentOf(rec);
+    box.querySelector('.d-pct').textContent = pct + ' %';
+    box.querySelector('.d-bar i').style.width = pct + '%';
+    box.querySelector('.d-summary').textContent = d.summary;
+    const tags = box.querySelector('.d-tags');
+    tags.textContent = '';
+    for (const g of d.tags) tags.append(el('span', '', g));
+    box.querySelector('.d-open').textContent = isStarted(rec) && !isDone(rec) ? t('detail.resume') + ' · p. ' + (rec.page + 1) : t('detail.read');
+    box.querySelector('.d-hold').setAttribute('aria-pressed', String(rec.status === 'hold'));
+    box.querySelector('.d-drop').setAttribute('aria-pressed', String(rec.status === 'dropped'));
+  }
+  function select(key, scroll) {
+    selKey = key;
+    for (const li of $('grid').children) li.classList.toggle('sel', li.dataset.key === key);
+    renderDetail();
+    if (scroll) { const li = $('grid').querySelector('li[data-key="' + CSS.escape(key) + '"]'); if (li) li.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  }
 
+  const byTitle = (a, b) => { const x = seriesOf(a), y = seriesOf(b); return collator.compare(x.name, y.name) || Number(x.vol) - Number(y.vol) || collator.compare(a.name, b.name); };
+
+  /* ---------- La bibliothèque « pièce » : l'étagère en 3D ---------- */
+  /** Range les livres de la bibliothèque sur l'étagère (séries groupées, par titre). */
+  function syncRoom() {
+    if (F.room && F.room.ready) F.room.setBooks(shelf.slice().sort(byTitle), (r) => { const d = describe(r); return { title: d.title, vol: d.vol }; });
+  }
+  const inShelf = () => body.classList.contains('shelf');
+  function enterShelf() {
+    if (!F.room || !F.room.ready) return false;
+    closeSettings();
+    closeLibrary();
+    if (book.state === 'open' || book.state === 'opening') book.close();
+    body.classList.add('shelf');
+    $('roomUi').setAttribute('aria-hidden', 'false');
+    F.room.toShelf();
+    return true;
+  }
+  function leaveShelf() {
+    if (!inShelf()) return;
+    body.classList.remove('shelf');
+    $('roomUi').setAttribute('aria-hidden', 'true');
+    $('shelfCard').hidden = true;
+    F.room.toDesk();
+  }
+  /** La carte de papier du livre sorti : remplie, puis suivie à l'écran tant qu'elle est visible. */
+  function showShelfCard(rec) {
+    const card = $('shelfCard');
+    if (!rec) { card.hidden = true; return; }
+    const d = describe(rec);
+    card.querySelector('.t').textContent = d.caption;
+    const ch = chapterOf(rec.meta, rec.page);
+    const started = isStarted(rec) || isDone(rec);
+    card.querySelector('.m').textContent = !started ? (rec.pages ? t('lib.pages', { n: rec.pages }) : t('lib.unread'))
+      : isDone(rec) ? t('lib.done') : ch >= 0 ? t('resume.chapter', { c: ch + 1, a: rec.page + 1 }) : t('resume.page', { a: rec.page + 1, b: rec.pages });
+    card.querySelector('.bar i').style.width = percentOf(rec) + '%';
+    card.hidden = true;
+    card.dataset.key = rec.key;
+    (function follow() {
+      if (!inShelf() || card.dataset.key !== rec.key || !F.room.selected) { card.hidden = true; return; }
+      const a = F.room.cardAnchor();
+      if (a) {
+        const w = card.offsetWidth || 250;
+        const x = Math.min(a.x, window.innerWidth - w - 20);
+        card.style.setProperty('--x', Math.round(x) + 'px');
+        card.style.setProperty('--y', Math.round(Math.max(140, Math.min(window.innerHeight - 140, a.y))) + 'px');
+        card.hidden = false;
+      }
+      requestAnimationFrame(follow);
+    })();
+  }
+
+  /** Livres affichés : onglet, recherche, tri. */
+  function visibleBooks() {
+    const q = $('libSearch').value.trim().toLowerCase();
+    const tab = prefs.libTab;
+    const list = shelf.filter((r) => (tab === 'all' || tabOf(r) === tab) && (!q || searchText(r).includes(q)));
+    if (prefs.sort === 'title') list.sort(byTitle);
+    else if (prefs.sort === 'added') list.sort((a, b) => (b.added || 0) - (a.added || 0));
+    else if (prefs.sort === 'progress') list.sort((a, b) => percentOf(b) * (isDone(b) ? 0 : 1) - percentOf(a) * (isDone(a) ? 0 : 1) || (b.last || 0) - (a.last || 0));
+    else list.sort((a, b) => (b.last || 0) - (a.last || 0) || (b.added || 0) - (a.added || 0));
+    return list;
+  }
+
+  /** Affiche la collection. */
+  function renderGrid() {
+    const list = visibleBooks();
+    if (!list.some((r) => r.key === selKey)) selKey = (list.find((r) => r.key === prefs.lastKey) || list[0] || {}).key || null;
     const grid = $('grid');
-    const shelfView = prefs.libView === 'shelf';
-    if (shelfView) {
-      spineColor.clear();
-      for (const r of shelf.slice().sort(byTitle)) { const n = seriesOf(r).name; if (!spineColor.has(n)) spineColor.set(n, spineColor.size); }
-    }
     grid.textContent = '';
-    grid.classList.toggle('shelf', shelfView);
     const frag = document.createDocumentFragment();
     for (const rec of list) {
-      const li = el('li', shelfView ? 'spine' : '');
+      const li = el('li');
       li.dataset.key = rec.key;
       const open = el('button', 'open');
       open.type = 'button';
-      open.title = rec.title || rec.name;
       const prog = el('span', 'prog');
       prog.append(el('i'));
-      if (shelfView) open.append(el('span', 'art'), el('span', 'name'), el('span', 'vol'), prog, el('span', 'peek'));
-      else open.append(el('span', 'cover'), el('span', 'name'), el('span', 'meta'), prog);
-      open.addEventListener('click', () => openRecord(rec));
-      const forget = el('button', 'forget', '×');
-      forget.type = 'button';
-      forget.title = t('lib.remove');
-      forget.addEventListener('click', async () => {
-        shelf = shelf.filter((r) => r !== rec);
-        await db.del(rec.key);
-        renderGrid();
-      });
-      li.append(open, forget);
-      (shelfView ? paintSpine : paintCard)(li, rec);
+      open.append(el('span', 'cover'), el('span', 'cap'), prog);
+      open.addEventListener('click', () => select(rec.key));
+      open.addEventListener('dblclick', () => openRecord(rec));
+      li.append(open);
+      paintCard(li, rec);
       frag.append(li);
     }
     grid.append(frag);
+    renderDetail();
     $('libCount').textContent = shelf.length ? t(shelf.length === 1 ? 'lib.count1' : 'lib.count', { n: shelf.length }) : '';
     $('libEmpty').textContent = shelf.length ? (list.length ? '' : t('lib.none')) : t('lib.empty');
-    $('libFolder').hidden = !(native && prefs.folder);
+    $('libFolder').hidden = !prefs.folder;
     $('libFolderPath').textContent = prefs.folder ? t('lib.folder', { p: prefs.folder }) : '';
-    document.querySelectorAll('#libSort button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.sort)));
-    document.querySelectorAll('#libView button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.libView)));
+    $('libSort').value = prefs.sort;
+    document.querySelectorAll('#libTabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.v === prefs.libTab)));
+    document.querySelectorAll('#libMode button').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.v === 'covers')); if (b.dataset.v === 'room') b.disabled = !(F.room && F.room.ready); });
+  }
+  /** Retire un livre de la bibliothèque (le fichier, lui, n'est pas touché). */
+  async function forget(rec) {
+    shelf = shelf.filter((r) => r !== rec);
+    await db.del(rec.key);
+    if (selKey === rec.key) selKey = null;
+    renderGrid();
+    syncRoom();
+  }
+  function setStatus(rec, status) {
+    rec.status = rec.status === status ? '' : status;
+    db.put(rec);
+    renderGrid();
   }
 
   /** Ouvre un livre de la bibliothèque. */
@@ -397,6 +523,7 @@ window.Reader.start = function () {
     try {
       const path = await inputFor(rec, true);
       if (!path) return;
+      if (rec.status) { rec.status = ''; db.put(rec); }   // on reprend un livre mis de côté
       const source = await F.openPath(path);
       await placeBook(source, rec, true);
     } catch (err) {
@@ -449,7 +576,19 @@ window.Reader.start = function () {
     try { await scanLinkedFolder(false); } finally { body.classList.remove('busy'); }
   }
 
-  function openLibrary() { closeSettings(); body.classList.add('lib-open'); $('library').setAttribute('aria-hidden', 'false'); renderGrid(); }
+  function openLibrary() { closeSettings(); body.classList.add('lib-open'); $('library').setAttribute('aria-hidden', 'false'); renderGrid(); setTimeout(() => { const b = $('grid').querySelector('li.sel .open'); if (b) b.focus({ preventScroll: true }); }, 50); }
+  /** La bibliothèque « pièce » : l'étagère en 3D (room.js). Tant qu'elle n'est pas chargée, on reste sur les couvertures. */
+  function showRoom() {
+    if (!F.room || !F.room.ready) return;
+    prefs.libMode = 'room';
+    savePrefs();
+    enterShelf();
+  }
+  /** Bouton « Bibliothèque » : l'étagère en 3D ou la collection de couvertures, selon le dernier choix. */
+  function openShelfOrCovers() {
+    if (prefs.libMode === 'room' && enterShelf()) return;
+    openLibrary();
+  }
   function closeLibrary() { body.classList.remove('lib-open'); $('library').setAttribute('aria-hidden', 'true'); }
 
   /* ---------- Réglages ----------
@@ -596,15 +735,34 @@ window.Reader.start = function () {
   let ptr = null;
   stage.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (inShelf()) {
+      ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, mode: null, view: 'shelf', hit: { inside: false } };
+      try { stage.setPointerCapture(e.pointerId); } catch (_) { /* confort */ }
+      return;
+    }
     ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, hit: book.hit(e.clientX, e.clientY), mode: null, view: body.dataset.view };
     try { stage.setPointerCapture(e.pointerId); } catch (_) { /* la capture est un simple confort */ }
   });
   stage.addEventListener('pointermove', (e) => {
     const view = body.dataset.view;
+    if (inShelf()) {
+      if (ptr && ptr.view === 'shelf' && e.pointerId === ptr.id) {
+        // Glisser : longer l'étagère.
+        if (!ptr.mode && Math.hypot(e.clientX - ptr.x0, e.clientY - ptr.y0) > 6) { ptr.mode = 'pan'; stage.classList.add('moving'); }
+        if (ptr.mode === 'pan') F.room.panBy(-(e.clientX - ptr.lx) * 0.006, (e.clientY - ptr.ly) * 0.006);
+        ptr.lx = e.clientX;
+        ptr.ly = e.clientY;
+        return;
+      }
+      const b = F.room.view > 0.98 ? F.room.pick(e.clientX, e.clientY) : null;
+      F.room.setHover(b);
+      stage.classList.toggle('over-book', !!b);
+      return;
+    }
     if (!ptr) {
       const zoomed = view === 'reading' && book.zoom > 1.05;
       stage.classList.toggle('zoomed', zoomed);
-      stage.classList.toggle('over-book', !zoomed && book.hit(e.clientX, e.clientY).inside);
+      stage.classList.toggle('over-book', !zoomed && (book.hit(e.clientX, e.clientY).inside || (view === 'home' && !!F.room && F.room.hitNote(e.clientX, e.clientY))));
       return;
     }
     if (e.pointerId !== ptr.id || ptr.view !== 'reading') return;
@@ -623,10 +781,16 @@ window.Reader.start = function () {
     const p = ptr;
     ptr = null;
     stage.classList.remove('moving', 'pulling');
+    if (p.view === 'shelf') {
+      if (p.mode || e.type === 'pointercancel' || !inShelf() || F.room.view < 0.98) return;
+      const b = F.room.pick(e.clientX, e.clientY);
+      F.room.select(b && b !== F.room.selected ? b : null);
+      return;
+    }
     if (p.mode === 'pull') return book.release();
     if (p.mode || e.type === 'pointercancel') return;
     if (body.classList.contains('set-open')) return closeSettings();
-    if (p.view === 'home') { if (p.hit.inside) { clearTimeout(placeBook.timer); book.open(); } return; }
+    if (p.view === 'home') { if (p.hit.inside || (F.room && F.room.hitNote(e.clientX, e.clientY))) { clearTimeout(placeBook.timer); book.open(); } return; }
     if (book.zoom > 1.05) return;
     if (!p.hit.inside) return body.classList.contains('hud') ? body.classList.remove('hud') : showHud(3000);
     const twist = 0.3 * Math.max(-1, Math.min(1, p.hit.z * 2));
@@ -638,6 +802,12 @@ window.Reader.start = function () {
   // Molette : zoom vers le pointeur, ou tourner les pages selon le réglage (Ctrl + molette zoome toujours).
   let wheelAcc = 0, wheelAt = 0;
   stage.addEventListener('wheel', (e) => {
+    if (inShelf()) {
+      e.preventDefault();
+      const step = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+      F.room.panBy(e.shiftKey ? step * 0.004 : 0, e.shiftKey ? 0 : -step * 0.004);
+      return;
+    }
     if (body.dataset.view !== 'reading') return;
     e.preventDefault();
     const step = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
@@ -665,6 +835,11 @@ window.Reader.start = function () {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
     const typing = e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox';
+    if (inShelf() && !body.classList.contains('lib-open') && !body.classList.contains('set-open')) {
+      if (k === 'Escape') { if (F.room.selected) F.room.select(null); else leaveShelf(); e.preventDefault(); }
+      else if (k === 'Enter' && F.room.selected) { const rec = F.room.selected.rec; leaveShelf(); openRecord(rec); e.preventDefault(); }
+      return;
+    }
     if (k === 'Escape') {
       if (body.classList.contains('set-open')) closeSettings();
       else if (body.classList.contains('lib-open')) closeLibrary();
@@ -700,21 +875,52 @@ window.Reader.start = function () {
   $('addFirst').addEventListener('click', pickFiles);
   $('sample').addEventListener('click', openSample);
   $('resume').addEventListener('click', () => { clearTimeout(placeBook.timer); book.open(); });
-  $('openLib').addEventListener('click', openLibrary);
+  $('openLib').addEventListener('click', openShelfOrCovers);
+  $('crumbHome').addEventListener('click', leaveShelf);
+  document.querySelectorAll('#roomMode button').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.v !== 'covers') return;
+    prefs.libMode = 'covers';
+    savePrefs();
+    const sel = F.room.selected;
+    if (sel) selKey = sel.rec.key;
+    leaveShelf();
+    openLibrary();
+  }));
+  $('shelfCard').querySelector('.go').addEventListener('click', () => { const b = F.room.selected; if (b) { const rec = b.rec; leaveShelf(); openRecord(rec); } });
   $('closeLib').addEventListener('click', closeLibrary);
-  $('library').addEventListener('click', (e) => { if (e.target === $('library')) closeLibrary(); });
   $('addFiles').addEventListener('click', pickFiles);
   $('addFolder').addEventListener('click', pickFolder);
   $('rescan').addEventListener('click', () => scanLinkedFolder(false));
   $('unlink').addEventListener('click', () => { prefs.folder = null; savePrefs(); renderGrid(); });
   $('libSearch').addEventListener('input', renderGrid);
   document.querySelectorAll('#libSort button').forEach((b) => b.addEventListener('click', () => { prefs.sort = b.dataset.v; savePrefs(); renderGrid(); }));
-  document.querySelectorAll('#libView button').forEach((b) => b.addEventListener('click', () => {
-    prefs.libView = b.dataset.v;
-    if (prefs.libView === 'shelf') prefs.sort = 'title'; // sur une étagère, les séries restent groupées
-    savePrefs();
-    renderGrid();
-  }));
+  document.querySelectorAll('#libTabs button').forEach((b) => b.addEventListener('click', () => { prefs.libTab = b.dataset.v; savePrefs(); renderGrid(); }));
+  $('libSort').addEventListener('change', (e) => { prefs.sort = e.target.value; savePrefs(); renderGrid(); });
+  const menu = $('libMenu');
+  const toggleMenu = (on) => { menu.hidden = !on; $('libMore').setAttribute('aria-expanded', String(on)); };
+  $('libMore').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(menu.hidden); });
+  menu.addEventListener('click', () => toggleMenu(false));
+  document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) toggleMenu(false); });
+  const selected = () => shelf.find((r) => r.key === selKey);
+  document.querySelector('#detail .d-open').addEventListener('click', () => { const r = selected(); if (r) openRecord(r); });
+  document.querySelector('#detail .d-hold').addEventListener('click', () => { const r = selected(); if (r) setStatus(r, 'hold'); });
+  document.querySelector('#detail .d-drop').addEventListener('click', () => { const r = selected(); if (r) setStatus(r, 'dropped'); });
+  document.querySelector('#detail .d-forget').addEventListener('click', () => { const r = selected(); if (r) forget(r); });
+  document.querySelectorAll('#libMode button').forEach((b) => b.addEventListener('click', () => { if (b.dataset.v === 'room') showRoom(); }));
+  // Clavier dans la collection : flèches pour choisir, Entrée pour ouvrir.
+  $('grid').addEventListener('keydown', (e) => {
+    const keys = [...$('grid').children].map((li) => li.dataset.key);
+    const i = keys.indexOf(selKey);
+    const cols = getComputedStyle($('grid')).gridTemplateColumns.split(' ').length;
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
+    if (step && i >= 0) {
+      const k = keys[Math.max(0, Math.min(keys.length - 1, i + step))];
+      select(k, true);
+      const b = $('grid').querySelector('li[data-key="' + CSS.escape(k) + '"] .open');
+      if (b) b.focus({ preventScroll: true });
+      e.preventDefault();
+    } else if (e.key === 'Enter' && selected()) { openRecord(selected()); e.preventDefault(); }
+  });
   $('closeBook').addEventListener('click', () => book.close());
   $('theme').addEventListener('click', () => setSetting('theme', prefs.theme === 'day' ? 'night' : 'day'));
   $('openSettings').addEventListener('click', () => (body.classList.contains('set-open') ? closeSettings() : openSettings()));
@@ -760,6 +966,15 @@ window.Reader.start = function () {
     shelf = (await db.all()) || [];
     renderGrid();
     makeCovers();
+    // La pièce 3D (cuite dans Blender) : chargée en arrière-plan ; sans elle, le bureau simple reste.
+    const room = new F.Room(book);
+    F.room = room;
+    room.onSelect = showShelfCard;
+    roomReady = room.load().then(() => {
+      body.classList.add('room');
+      syncRoom();
+      updateResume();
+    }).catch((err) => { console.warn('room', err); F.room = null; });
     let handed = false;
     native.onOpen((p) => { handed = true; openPath(p); });
     const smoke = await invoke('smoke_config').catch(() => null);
@@ -782,12 +997,18 @@ window.Reader.start = function () {
     }
   })();
 
-  /* ---------- Auto-test de la bibliothèque (IMMERSIVE_SMOKE_LIBRARY=<dossier de livres>) ---------- */
+  /* ---------- Auto-test de la bibliothèque et de la pièce (IMMERSIVE_SMOKE_LIBRARY=<dossier de livres>) ----------
+     Parcourt le dossier, fabrique les couvertures, puis passe par toutes les vues en prenant une
+     capture d'écran de chacune (bureau, collection, étagère, livre sorti, lecture, nuit). */
   async function runLibrarySmoke(dir) {
     const errors = [];
+    const origError = console.error;
+    console.error = (...a) => { errors.push(a.map(String).join(' ')); origError.apply(console, a); };
     window.addEventListener('error', (e) => errors.push(String(e.message)));
     window.addEventListener('unhandledrejection', (e) => errors.push('unhandled: ' + String(e.reason)));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (fn, ms) => { const t0 = performance.now(); while (!fn() && performance.now() - t0 < ms) await wait(50); return fn(); };
+    const shot = async (name) => { await wait(250); await invoke('smoke_shot', { name }).catch((e) => errors.push('shot ' + e)); };
     const report = { errors };
     try {
       const t0 = performance.now();
@@ -796,31 +1017,67 @@ window.Reader.start = function () {
       await scanLinkedFolder(true);
       report.scanMs = Math.round(performance.now() - t0);
       report.books = shelf.length;
-      openLibrary();
       const t1 = performance.now();
-      while ((coverJob || shelf.some((r) => !r.thumb && !coverFailed.has(r.key))) && performance.now() - t1 < 60000) await wait(50);
+      while ((coverJob || shelf.some((r) => (!r.thumb || !r.meta) && !coverFailed.has(r.key))) && performance.now() - t1 < 60000) await wait(50);
       report.coversMs = Math.round(performance.now() - t1);
       report.covers = shelf.filter((r) => r.thumb).length;
+      report.meta = shelf.filter((r) => r.meta).length;
       report.coverFailed = [...coverFailed];
-      await wait(1500);                                                     // capture : vue couvertures
-      document.querySelector('#libView button[data-v="shelf"]').click();
-      await wait(2500);                                                     // capture : vue étagère
-      report.spines = document.querySelectorAll('#grid li.spine').length;
-      const first = document.querySelector('#grid li .open');
-      report.shelfDom = { gridClass: $('grid').className, firstLi: first && first.parentElement.className, openBox: first && [first.offsetWidth, first.offsetHeight], art: !!document.querySelector('#grid li .art'), meta: !!document.querySelector('#grid li .meta') };
+      await roomReady;
+      report.room = !!(F.room && F.room.ready);
+      if (report.room) report.roomBooks = F.room.books.length;
+      // 1. Le bureau : un livre (avec fiche ComicInfo et chapitres) attend, fermé, à côté de sa carte.
+      const rich = shelf.find((r) => r.meta && r.meta.chapters && r.meta.chapters.length > 1) || shelf[0];
+      rich.page = 3; rich.last = Date.now(); rich.pages = rich.pages || 6;
+      store.set('book:' + rich.key, { page: 3, rtl: true, shift: false });
+      await placeBook(await F.openPath(rich.path), rich, false);
+      await wait(1800);
+      report.note = F.room && F.room.note ? { visible: F.room.note.visible } : null;
+      await shot('1-home');
+      // 2. La collection (couvertures) avec la fiche du livre choisi.
+      openLibrary();
+      select(rich.key, true);
+      await wait(900);
+      report.grid = { cards: $('grid').children.length, detail: document.querySelector('#detail .d-title').textContent, sub: document.querySelector('#detail .d-sub').textContent, where: document.querySelector('#detail .d-where').textContent, tags: document.querySelector('#detail .d-tags').textContent };
+      await shot('2-collection');
       $('libSearch').value = 'tome 0';
       renderGrid();
       report.searchHits = document.querySelectorAll('#grid li').length;
       $('libSearch').value = '';
-      document.querySelector('#libView button[data-v="grid"]').click();
-      document.querySelector('#grid li .open').click();                    // ouvrir le premier livre
+      renderGrid();
+      // 3. L'étagère en 3D : la caméra quitte le bureau et se tourne vers les rayons.
+      if (report.room) {
+        document.querySelector('#libMode button[data-v="room"]').click();
+        await until(() => F.room.view === 1, 4000);
+        await wait(400);
+        await shot('3-shelf');
+        // 4. Un livre sorti de l'étagère, avec sa carte de papier.
+        const b = F.room.books.find((x) => x.rec === rich) || F.room.books[0];
+        F.room.select(b);
+        await wait(1500);
+        report.card = { hidden: $('shelfCard').hidden, text: $('shelfCard').textContent.trim().replace(/\s+/g, ' ') };
+        await shot('4-pulled');
+        // 5. « Ouvrir » : retour au bureau, le livre s'ouvre.
+        $('shelfCard').querySelector('.go').click();
+      } else openRecord(rich);
       const t2 = performance.now();
-      while (book.state !== 'open' && performance.now() - t2 < 10000) await wait(50);
+      await until(() => book.state === 'open', 12000);
       report.opened = { state: book.state, title: book.source && book.source.title, ms: Math.round(performance.now() - t2) };
+      await wait(1200);
+      await shot('5-reading');
       book.next();
       await wait(1500);
       await saveProgress();
       report.saved = (await db.all()).find((r) => current && r.key === current.key) || null;
+      if (report.saved) report.saved = { page: report.saved.page, pages: report.saved.pages, meta: !!report.saved.meta };
+      // 6. La nuit : la lampe de bureau seule.
+      book.close();
+      await until(() => book.state === 'closed', 6000);
+      setSetting('theme', 'night');
+      await wait(2600);
+      await shot('6-night');
+      setSetting('theme', 'day');
+      await wait(300);
     } catch (err) {
       errors.push(String((err && err.stack) || err));
     }

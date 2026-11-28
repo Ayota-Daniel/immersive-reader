@@ -5,6 +5,7 @@
 //! sur le fond « papier ») est fait ici, en Rust, hors du fil de l'interface. La page part ensuite vers
 //! la carte graphique SANS repasser par un canvas : ce sont directement les pixels RGBA de la texture.
 
+pub mod meta;
 pub mod zip;
 /// PDF : poppler sous Linux. Ailleurs (Windows, macOS), un module vide qui refuse les PDF proprement ;
 /// il faudrait y brancher pdfium (pdfium-render) pour les prendre en charge.
@@ -25,6 +26,9 @@ pub mod pdf {
         }
         pub fn render(&self, _: usize, _: usize, _: usize) -> Result<Rgb, BookError> {
             Err(BookError::new("bad-pdf"))
+        }
+        pub fn meta(&self) -> super::meta::Meta {
+            Default::default()
         }
     }
 }
@@ -58,7 +62,8 @@ pub const PAPER: [u8; 3] = [246, 243, 234];
 pub const MAX_TEX: usize = 4096;
 
 pub enum Source {
-    Cbz { file: File, entries: Vec<zip::Entry> },
+    /// `comic` : le fichier ComicInfo.xml de l'archive, s'il y en a un.
+    Cbz { file: File, entries: Vec<zip::Entry>, comic: Option<zip::Entry> },
     Pdf(pdf::PdfDoc),
 }
 
@@ -119,16 +124,18 @@ impl Book {
             return Ok(book(Source::Pdf(doc), "pdf", pages));
         }
         if head.starts_with(b"PK") || lower.ends_with(".cbz") || lower.ends_with(".zip") {
-            let mut entries: Vec<_> = zip::read_directory(&file, size)?
-                .into_iter()
-                .filter(|e| zip::is_image(&e.name) && !zip::is_junk(&e.name) && !e.encrypted)
-                .collect();
+            let all = zip::read_directory(&file, size)?;
+            let comic = all
+                .iter()
+                .find(|e| !zip::is_junk(&e.name) && !e.encrypted && e.name.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("comicinfo.xml")))
+                .cloned();
+            let mut entries: Vec<_> = all.into_iter().filter(|e| zip::is_image(&e.name) && !zip::is_junk(&e.name) && !e.encrypted).collect();
             entries.sort_by(|a, b| zip::natural_cmp(&a.name, &b.name));
             if entries.is_empty() {
                 return Err(BookError::new("no-images"));
             }
             let pages = entries.len();
-            return Ok(book(Source::Cbz { file, entries }, "cbz", pages));
+            return Ok(book(Source::Cbz { file, entries, comic }, "cbz", pages));
         }
         if head.starts_with(b"Rar!") || lower.ends_with(".cbr") {
             return Err(BookError::new("cbr"));
@@ -154,7 +161,7 @@ impl Book {
     pub fn aspect(&self) -> f64 {
         let mut out = Vec::new();
         match &self.source {
-            Source::Cbz { file, entries } => {
+            Source::Cbz { file, entries, .. } => {
                 for i in [1usize, 2, 3, 4, 0].into_iter().filter(|&i| i < entries.len()).take(4) {
                     if let Ok(bytes) = zip::read_entry(file, &entries[i]) {
                         if let Ok((w, h)) = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().map_err(|_| ()).and_then(|r| r.into_dimensions().map_err(|_| ())) {
@@ -182,7 +189,7 @@ impl Book {
             return Err(BookError::new("bad-page"));
         }
         match &self.source {
-            Source::Cbz { file, entries } => decode(&zip::read_entry(file, &entries[i])?),
+            Source::Cbz { file, entries, .. } => decode(&zip::read_entry(file, &entries[i])?),
             Source::Pdf(doc) => doc.render(i, max_w, max_h),
         }
     }
@@ -193,6 +200,19 @@ impl Book {
         let (bw, bh) = (box_w.clamp(1, MAX_TEX), box_h.clamp(1, MAX_TEX));
         let img = self.page_rgb(i, bw, bh)?;
         Ok(fit_texture(&img, bw, bh))
+    }
+
+    /// Série, résumé, genres, chapitres… (voir meta.rs). Ne lit que de petits fichiers ou l'en-tête du PDF.
+    pub fn meta(&self) -> meta::Meta {
+        match &self.source {
+            Source::Cbz { file, entries, comic } => {
+                let mut m = comic.as_ref().and_then(|e| zip::read_entry(file, e).ok()).map(|b| meta::from_comicinfo(&b)).unwrap_or_default();
+                let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+                (m.chapters, m.chapter_names) = meta::chapters_from_folders(&names);
+                m
+            }
+            Source::Pdf(doc) => doc.meta(),
+        }
     }
 
     /// Miniature de couverture (JPEG, `height` pixels de haut) pour la bibliothèque.

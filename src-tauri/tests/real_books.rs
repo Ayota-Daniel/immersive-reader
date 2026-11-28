@@ -36,5 +36,12 @@ fn render_real_books() {
             "{} [{}] {} pages, aspect {:.3} | open {:.1} ms, aspect {:.1} ms, page {}x{} {:.1} ms/page, cover {:.1} ms ({} KB)",
             book.name, book.kind, book.pages, aspect, open_ms, aspect_ms, w, h, page_ms, cover_ms, cover.len() / 1024
         );
+        let t = Instant::now();
+        let m = book.meta();
+        eprintln!(
+            "  meta {:.1} ms: title {:?}, writer {:?}, genres {:?}, {} chapters {:?}",
+            t.elapsed().as_secs_f64() * 1e3, m.title, m.writer, m.genres, m.chapters.len(),
+            m.chapters.iter().zip(&m.chapter_names).take(4).collect::<Vec<_>>()
+        );
     }
 }

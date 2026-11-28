@@ -29,6 +29,10 @@ pub struct Record {
     pub pages: u32,
     pub last: f64,
     pub added: f64,
+    /// Série, résumé, genres, chapitres… lus dans le livre (None : pas encore lus).
+    pub meta: Option<crate::books::meta::Meta>,
+    /// Classement choisi par le lecteur : "" (automatique : à lire / en cours / terminé), "hold" (en pause), "dropped" (abandonné).
+    pub status: String,
 }
 
 pub struct Library {

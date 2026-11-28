@@ -8,7 +8,38 @@ use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::sync::Mutex;
 
+use super::meta::Meta;
 use super::{BookError, Rgb};
+
+/// Les entrées d'un niveau de la table des matières : (page à partir de 0, titre).
+unsafe fn outline_level(doc: *mut c_void, iter: *mut c_void) -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    loop {
+        let action = poppler_index_iter_get_action(iter);
+        if !action.is_null() {
+            let a = &*action;
+            if a.kind == POPPLER_ACTION_GOTO_DEST && !a.dest.is_null() {
+                let mut page = (*a.dest).page_num;
+                if (*a.dest).kind == POPPLER_DEST_NAMED && !(*a.dest).named_dest.is_null() {
+                    let found = poppler_document_find_dest(doc, (*a.dest).named_dest);
+                    page = if found.is_null() { 0 } else { (*found).page_num };
+                    if !found.is_null() {
+                        poppler_dest_free(found);
+                    }
+                }
+                let title = if a.title.is_null() { String::new() } else { CStr::from_ptr(a.title).to_string_lossy().trim().to_string() };
+                if page >= 1 {
+                    out.push(((page - 1) as u32, title));
+                }
+            }
+            poppler_action_free(action);
+        }
+        if poppler_index_iter_next(iter) == 0 || out.len() > 400 {
+            break;
+        }
+    }
+    out
+}
 
 #[repr(C)]
 struct GError {
@@ -24,7 +55,40 @@ extern "C" {
     fn poppler_document_get_page(doc: *mut c_void, index: c_int) -> *mut c_void;
     fn poppler_page_get_size(page: *mut c_void, w: *mut c_double, h: *mut c_double);
     fn poppler_page_render(page: *mut c_void, cairo: *mut c_void);
+    fn poppler_document_get_title(doc: *mut c_void) -> *mut c_char;
+    fn poppler_document_get_author(doc: *mut c_void) -> *mut c_char;
+    fn poppler_document_get_subject(doc: *mut c_void) -> *mut c_char;
+    fn poppler_document_get_keywords(doc: *mut c_void) -> *mut c_char;
+    fn poppler_index_iter_new(doc: *mut c_void) -> *mut c_void;
+    fn poppler_index_iter_get_child(iter: *mut c_void) -> *mut c_void;
+    fn poppler_index_iter_get_action(iter: *mut c_void) -> *mut PopplerActionGotoDest;
+    fn poppler_index_iter_next(iter: *mut c_void) -> c_int;
+    fn poppler_index_iter_free(iter: *mut c_void);
+    fn poppler_action_free(action: *mut PopplerActionGotoDest);
+    fn poppler_document_find_dest(doc: *mut c_void, name: *const c_char) -> *mut PopplerDest;
+    fn poppler_dest_free(dest: *mut PopplerDest);
 }
+
+/// Début commun de toutes les actions poppler (PopplerActionAny / PopplerActionGotoDest).
+#[repr(C)]
+struct PopplerActionGotoDest {
+    kind: c_int,
+    title: *const c_char,
+    dest: *mut PopplerDest,
+}
+#[repr(C)]
+struct PopplerDest {
+    kind: c_int,
+    page_num: c_int,
+    left: c_double,
+    bottom: c_double,
+    right: c_double,
+    top: c_double,
+    zoom: c_double,
+    named_dest: *const c_char,
+}
+const POPPLER_ACTION_GOTO_DEST: c_int = 2;
+const POPPLER_DEST_NAMED: c_int = 9;
 #[link(name = "glib-2.0")]
 extern "C" {
     fn g_filename_to_uri(filename: *const c_char, hostname: *const c_char, error: *mut *mut GError) -> *mut c_char;
@@ -97,6 +161,43 @@ impl PdfDoc {
                 return Err(bad());
             }
             Ok(d)
+        }
+    }
+
+    /// Propriétés du document et table des matières (premier niveau utile) comme chapitres.
+    pub fn meta(&self) -> Meta {
+        let Ok(d) = self.doc.lock() else { return Meta::default() };
+        let doc = d.0;
+        unsafe {
+            let text = |p: *mut c_char| -> String {
+                if p.is_null() {
+                    return String::new();
+                }
+                let s = CStr::from_ptr(p).to_string_lossy().trim().to_string();
+                g_free(p as *mut c_void);
+                s
+            };
+            let mut m = Meta { title: text(poppler_document_get_title(doc)), writer: text(poppler_document_get_author(doc)), summary: text(poppler_document_get_subject(doc)), ..Default::default() };
+            m.genres = text(poppler_document_get_keywords(doc)).split([',', ';']).map(|k| k.trim().to_string()).filter(|k| !k.is_empty() && k.len() < 40 && !k.eq_ignore_ascii_case(&m.title)).take(6).collect();
+            let root = poppler_index_iter_new(doc);
+            if !root.is_null() {
+                let mut items = outline_level(doc, root);
+                // Une table qui ne contient qu'une entrée (le titre du livre) : on descend d'un niveau.
+                if items.len() <= 1 {
+                    let child = poppler_index_iter_get_child(root);
+                    if !child.is_null() {
+                        items = outline_level(doc, child);
+                        poppler_index_iter_free(child);
+                    }
+                }
+                poppler_index_iter_free(root);
+                items.sort_by_key(|i| i.0);
+                items.dedup_by_key(|i| i.0);
+                if items.len() >= 2 {
+                    (m.chapters, m.chapter_names) = items.into_iter().map(|(p, n)| (p, n.chars().take(80).collect())).unzip();
+                }
+            }
+            m
         }
     }
 

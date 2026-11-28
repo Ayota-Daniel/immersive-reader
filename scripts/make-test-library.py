@@ -29,8 +29,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 pages.append(img)
             path = os.path.join(out, name, f"{name} Tome {v:02d}.cbz")
             with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+                rich = name == "Le Voyage du Héron"   # une série avec fiche ComicInfo.xml et chapitres en dossiers
                 for i, img in enumerate(pages):
-                    z.write(img, f"{i + 1:03d}.jpg")
+                    z.write(img, f"Chapitre {i // 2 + 1}/{i + 1:03d}.jpg" if rich else f"{i + 1:03d}.jpg")
+                if rich:
+                    z.writestr("ComicInfo.xml", f"""<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo><Series>{name}</Series><Number>{v}</Number><Title>Le départ</Title>
+<Summary>Un héron quitte l&apos;étang de son enfance et remonte le fleuve vers le nord, de village en village.</Summary>
+<Genre>Aventure, Tranche de vie</Genre><Tags>Seinen</Tags><Writer>A. Morel</Writer><Year>2019</Year>
+<Manga>YesAndRightToLeft</Manga></ComicInfo>""")
 for real in sys.argv[2:]:
     link = os.path.join(out, os.path.basename(real))
     if not os.path.lexists(link):

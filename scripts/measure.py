@@ -61,6 +61,24 @@ def proc_info(pid):
         return None
 
 
+def find_client(pids):
+    try:
+        clients = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=3).stdout)
+    except Exception:
+        return None
+    return next((c for c in clients if c.get("pid") in pids), None)
+
+
+def float_and_resize(client, size):
+    """Met la fenêtre en flottant, à la taille demandée (« 1480x960 »), en haut à gauche (Hyprland, config Lua)."""
+    w, h = size.split("x")
+    win = "address:" + client["address"]
+    for lua in (f"hl.dispatch(hl.dsp.window.float({{ action = 'enable', window = '{win}' }}))",
+                f"hl.dispatch(hl.dsp.window.resize({{ x = {w}, y = {h}, exact = true, window = '{win}' }}))",
+                f"hl.dispatch(hl.dsp.window.move({{ x = 40, y = 40, exact = true, window = '{win}' }}))"):
+        subprocess.run(["hyprctl", "eval", lua], capture_output=True, timeout=3)
+
+
 def window_geometry(pids):
     try:
         clients = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=3).stdout)
@@ -78,6 +96,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--shots", default="")
     ap.add_argument("--timeout", type=float, default=90)
+    ap.add_argument("--size", default="", help="taille de la fenêtre, ex. 1480x960 (Hyprland)")
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
     cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
@@ -86,6 +105,7 @@ def main():
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=open(os.path.join(a.out, "stdout.log"), "w"), stderr=subprocess.STDOUT)
     peak_pss, cpu_seen, samples, names, pss_by = 0, {}, [], {}, {}
+    sized = False
     while proc.poll() is None and time.time() - t0 < a.timeout:
         pids = tree(proc.pid)
         total = 0
@@ -102,6 +122,11 @@ def main():
         if total > peak_pss:
             peak_pss, pss_by = total, per
         el = time.time() - t0
+        if a.size and not sized:
+            c = find_client(set(pids))
+            if c:
+                float_and_resize(c, a.size)
+                sized = True
         samples.append([round(el, 2), round(total / 1024, 1), round(sum(cpu_seen.values()), 2)])
         while shots and el >= shots[0]:
             g = window_geometry(set(pids))

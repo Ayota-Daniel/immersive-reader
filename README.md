@@ -1,18 +1,24 @@
 # Immersive Reader — Tauri + Rust
 
-**Un lecteur de PDF et de CBZ qui se manipule comme un vrai livre** — réécrit avec Tauri et Rust.
+**Un lecteur de PDF et de CBZ qui se manipule comme un vrai livre**, dans une pièce en 3D.
 
-C'est la même application que Folio 1.3 (Electron) : même livre 3D, même physique du papier, mêmes
-gestes, même bibliothèque, mêmes réglages, mêmes textes en français et en anglais. Ce qui change,
-c'est tout ce qu'il y a dessous.
+À l'ouverture, on est assis à son bureau : le dernier livre lu attend, fermé, avec à côté un petit
+papier qui dit où l'on s'est arrêté (« Chapitre 4 · p. 42 »). Autour : la tasse de café, le carnet,
+la lampe en laiton, l'étagère murale, la lumière de fin d'après-midi qui entre par la fenêtre.
+Pour choisir un autre livre, la caméra se lève et se tourne vers l'étagère : on sort un livre du
+rayon, il montre sa couverture, et sa carte propose « Ouvrir ». Pour qui veut moins d'immersion, la
+**Collection** présente la même bibliothèque en couvertures, avec une fiche par livre.
 
-![Le bureau](docs/accueil.png)
+L'application est née de Folio 1.3 (Electron) : même livre 3D, même physique du papier, mêmes gestes,
+mêmes réglages. Le moteur a été réécrit avec Tauri et Rust (voir plus bas).
 
-| Page prise à la main | Mode nuit avec veilleuse |
+![Le bureau](docs/bureau.jpg)
+
+| L'étagère : un livre sorti du rayon | La Collection (couvertures) |
 |---|---|
-| ![](docs/page-a-la-main.png) | ![](docs/veilleuse.png) |
+| ![](docs/etagere.jpg) | ![](docs/collection.jpg) |
 
-*Captures de la version 1.3 : l'interface est identique.*
+![La nuit, la lampe de bureau](docs/nuit.jpg)
 
 ---
 
@@ -49,7 +55,47 @@ la fenêtre existante.
 
 ---
 
-## 2. Organisation du projet
+## 2. La pièce 3D et la Collection
+
+**Trois vues, un seul monde.** Le bureau (accueil), le livre ouvert (lecture) et l'étagère
+(bibliothèque) sont trois points de vue dans la même pièce ; on passe de l'un à l'autre par un
+mouvement de caméra continu. La Collection (couvertures) se superpose à la pièce.
+
+| Vue | Comment y aller | Ce qu'on y fait |
+|---|---|---|
+| Bureau | au lancement, « Accueil » | le dernier livre, fermé, et sa carte : clic sur l'un ou l'autre pour reprendre |
+| Étagère | « Bibliothèque » (mode Pièce) | survoler un livre le fait dépasser du rayon ; clic : il sort et montre sa couverture ; molette / glisser : parcourir les rayons ; Échap : revenir au bureau |
+| Collection | « Couvertures » | onglets Tout / En cours / Terminés / En pause / Abandonnés, tri, recherche, fiche détaillée (résumé, genres, chapitres) ; flèches + Entrée au clavier |
+
+**La lumière est cuite dans Blender.** La pièce est construite par un script (`art/room.py`) : bureau
+en noyer, étagère murale, fenêtre à petits bois, lampe en laiton, tasse, carnet, lierre… et des
+modèles [Poly Haven](https://polyhaven.com) (licence CC0) pour le décor : plantes en pot, cadres,
+encyclopédies, vases, service à thé, chandeliers.
+Cycles calcule l'éclairage complet une fois (soleil couchant le jour, lampe de bureau la nuit) et
+l'enregistre dans des textures (`src/room/`). L'application n'a plus qu'à les afficher : un rendu
+« photo » qui ne coûte presque rien à la carte graphique. Seuls les objets qui bougent (le livre,
+les livres de l'étagère, la carte) sont éclairés en direct, avec une lumière accordée à la cuisson.
+
+```bash
+# les modèles Poly Haven (~27 Mo, hors git) ; sans eux, la pièce garde des objets modélisés par calcul
+python3 -I scripts/fetch-polyhaven.py
+# aperçus des deux points de vue (jour et nuit) et d'une vue d'ensemble, sans rien cuire
+blender -b --factory-startup -P art/room.py -- preview art/out
+# cuisson complète (~12 min sur une GTX 1070 Ti) et export vers l'application
+blender -b --factory-startup -P art/room.py -- bake src/room
+# ne recuire qu'un groupe (desk, props, case, shell)
+blender -b --factory-startup -P art/room.py -- bake src/room --only=desk
+# ouvrir la scène dans Blender pour la retoucher
+blender -b --factory-startup -P art/room.py -- save art/out/room.blend
+```
+
+**Les informations des livres** viennent du fichier lui-même : `ComicInfo.xml` dans un CBZ (série,
+tome, résumé, genres, auteur, sens de lecture manga), propriétés et table des matières d'un PDF.
+Les chapitres d'un CBZ sont déduits de ses dossiers (`Ch. 01/…`, `Ch. 02/…`).
+
+---
+
+## 3. Organisation du projet
 
 ```
 reader/
@@ -60,17 +106,21 @@ reader/
 │   │   ├── physics.js        Charge la physique du papier (WebAssembly)
 │   │   ├── sources.js        Livres ouverts par Rust + livre d'exemple
 │   │   ├── textures.js       Cache des pages pour la carte graphique
-│   │   ├── book3d.js         ★ Le livre en 3D (three.js) : bureau, livre, caméra, lumière
+│   │   ├── book3d.js         ★ Le livre en 3D (three.js) : livre, caméra, lumière
+│   │   ├── room.js           ★ La pièce cuite, l'étagère et ses livres, la carte sur le bureau
 │   │   ├── strings.js        Textes français / anglais
 │   │   └── app.js            Bibliothèque, réglages, gestes, clavier, son, auto-test
+│   ├── room/                 La pièce cuite par Blender (room.glb + textures jour/nuit)
 │   ├── wasm/physics.wasm     Produit par `npm run build:wasm`
 │   └── vendor/three.min.js   three.js r149
+├── art/room.py, art/bake.py  ★ La pièce, modélisée et éclairée par script dans Blender
 ├── physics/src/lib.rs        ★ La physique du papier en Rust (→ WebAssembly), avec ses tests
 ├── src-tauri/
 │   ├── src/lib.rs            Application : commandes, fenêtre, instance unique, auto-test
 │   ├── src/pageserver.rs     Serveur local qui livre les pages à la vue 3D
 │   ├── src/library.rs        Bibliothèque (library.json + couvertures JPEG), parcours de dossier
 │   ├── src/books/mod.rs      Ouverture d'un livre, rendu d'une page prête pour la carte graphique
+│   ├── src/books/meta.rs     Informations d'un livre : ComicInfo.xml, chapitres
 │   ├── src/books/zip.rs      Lecture des CBZ (ZIP, ZIP64) sans les charger en entier
 │   ├── src/books/pdf.rs      Rendu des PDF par poppler
 │   └── tests/real_books.rs   Essai chronométré sur de vrais livres
@@ -84,7 +134,7 @@ restent dans le stockage de la page, comme avant.
 
 ---
 
-## 3. Ce qui a changé, et pourquoi
+## 4. Ce qui a changé depuis Folio, et pourquoi
 
 | Avant (1.3, Electron) | Maintenant (2.0, Tauri + Rust) |
 |---|---|
@@ -112,7 +162,7 @@ Deux points d'architecture méritent une explication :
 
 ---
 
-## 4. Mesures
+## 5. Mesures
 
 Mesuré sur la machine de développement (Ryzen 12 fils, GeForce GTX 1070 Ti, Hyprland/Wayland), avec
 **le même scénario** pour les deux versions : ouvrir le livre, 8 tours de page rapprochés, un saut
@@ -140,7 +190,7 @@ surtout celle du moteur web (WebKit ou Chromium) et du pilote graphique.
 
 ---
 
-## 5. Tester
+## 6. Tester
 
 Tous les tests (bibliothèque, ZIP, rendu des pages, serveur de pages, physique du papier) :
 
@@ -169,8 +219,10 @@ IMMERSIVE_SMOKE=/tmp/reader-test python3 -I scripts/measure.py --out /tmp/reader
 ```
 
 Autres modes : `IMMERSIVE_SMOKE_IDLE=12` (rester immobile, pour mesurer le repos) et
-`IMMERSIVE_SMOKE_LIBRARY=<dossier>` (parcours du dossier, couvertures, vues couvertures et étagère,
-ouverture depuis la bibliothèque, enregistrement de la progression). Une bibliothèque de test :
+`IMMERSIVE_SMOKE_LIBRARY=<dossier>` (parcours du dossier, couvertures et informations, puis bureau,
+collection, étagère 3D, livre sorti, lecture et nuit, avec une capture d'écran de chaque vue dans le
+dossier de test). `IMMERSIVE_SMOKE_SIZE=1480x960` fixe la taille de la fenêtre (Hyprland). Une
+bibliothèque de test (dont une série avec `ComicInfo.xml` et chapitres) :
 
 ```bash
 python3 -I scripts/make-test-library.py /tmp/biblio-test
@@ -180,7 +232,7 @@ python3 -I scripts/make-test-library.py /tmp/biblio-test
 
 ---
 
-## 6. Limites connues
+## 7. Limites connues
 
 - **PDF sous Linux uniquement** (poppler). Sous Windows ou macOS, l'application se compile mais
   refuse les PDF : il faudrait brancher pdfium (`pdfium-render`) dans `src-tauri/src/books/pdf.rs`.
@@ -190,7 +242,7 @@ python3 -I scripts/make-test-library.py /tmp/biblio-test
   peut donc être rouvert plus tard, ce que la version navigateur ne permettait pas).
 - La version « navigateur seul » (`server.js`) n'existe plus : la lecture des livres est faite par Rust.
 
-## 7. Licences
+## 8. Licences
 
 | Composant | Licence |
 |---|---|
@@ -198,3 +250,4 @@ python3 -I scripts/make-test-library.py /tmp/biblio-test
 | [Tauri](https://tauri.app) | MIT / Apache 2.0 |
 | [poppler](https://poppler.freedesktop.org) (bibliothèque système, liée dynamiquement) | GPL |
 | Crates Rust : image, fast_image_resize, flate2, walkdir, serde | MIT / Apache 2.0 |
+| Modèles [Poly Haven](https://polyhaven.com) (plantes, cadres, livres, vases, service à thé, chandeliers), cuits dans `src/room/` | CC0 |

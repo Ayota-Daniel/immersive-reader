@@ -576,6 +576,25 @@
       this.resize();
     }
 
+    /**
+     * La pièce cuite (room.js) remplace le bureau dessiné par calcul : on ajoute ses objets à la
+     * scène, on cache l'ancien plan de bureau et la tasse, et la caméra suit désormais les points de
+     * vue de la pièce (accueil, lecture, étagère).
+     */
+    attachRoom(room) {
+      this.room = room;
+      this.scene.add(room.group, room.shelfGroup, room.note, room.catcher);
+      this.desk.visible = false;
+      this.mug.visible = false;
+      this.readCam = new T.PerspectiveCamera();
+      this.readCam.up.set(0, 0, -1);
+      this.tmpQ = new T.Quaternion();
+      this.tmpV = new T.Vector3();
+      this.sun.position.copy(room.sunFrom).multiplyScalar(6);
+      this.renderer.shadowMap.needsUpdate = true;
+      this.invalidate();
+    }
+
     /* ----- Options : tout ce que le panneau Réglages peut modifier ----- */
     setOptions(o) {
       for (const k of Object.keys(o)) {
@@ -589,7 +608,7 @@
       const o = this.opt;
       this.renderer.shadowMap.needsUpdate = true;
       this.deskMat.map = deskTexture(o.desk);
-      this.mug.visible = !!o.mug;
+      this.mug.visible = !!o.mug && !this.room;
       this.paperColor.setRGB(lerp(1, 0.96, o.paper), lerp(1, 0.86, o.paper), lerp(1, 0.68, o.paper)).convertSRGBToLinear();
       this.left.topMat.color.copy(this.paperColor);
       this.right.topMat.color.copy(this.paperColor);
@@ -1042,6 +1061,7 @@
 
       const fl = this.flights;
       if (fl.length) busy = true;
+      if (this.room && this.room.update(dt)) busy = true;
 
       // 2. Les épaisseurs des blocs rejoignent en douceur leur nombre de feuillets.
       const tL = this.hOf(this.leftCount), tR = this.hOf(this.rightCount);
@@ -1128,16 +1148,54 @@
       this.dist = lerp(dClosed, dRead, b);
       const drift = lerp(0.16, 0.05, b) / this.zoomNow;
       const tx = this.panNow.x * b, ty = lerp(total / 2, (hL + hR) / 2, b), tz = this.panNow.z * b;
-      this.camera.position.set(tx + this.sway.x * drift, ty + this.dist * Math.cos(tilt), tz + this.dist * Math.sin(tilt) - this.sway.y * drift * 0.7);
-      this.camera.lookAt(tx + this.sway.x * drift * 0.25, ty, tz - this.sway.y * drift * 0.18);
+      if (!this.room) {
+        this.camera.position.set(tx + this.sway.x * drift, ty + this.dist * Math.cos(tilt), tz + this.dist * Math.sin(tilt) - this.sway.y * drift * 0.7);
+        this.camera.lookAt(tx + this.sway.x * drift * 0.25, ty, tz - this.sway.y * drift * 0.18);
+      } else {
+        // Dans la pièce : le point de vue « accueil » vient de Blender ; la lecture garde son cadrage
+        // calculé ; on passe de l'un à l'autre en interpolant position, orientation et champ de vision.
+        const R = this.room, rc = this.readCam;
+        const tr = (this.tiltNow * PI) / 180, dr = 0.05 / this.zoomNow;
+        const rx = this.panNow.x, ry = (hL + hR) / 2, rz = this.panNow.z;
+        this.dist = dRead;
+        rc.position.set(rx + this.sway.x * dr, ry + dRead * Math.cos(tr), rz + dRead * Math.sin(tr) - this.sway.y * dr * 0.7);
+        rc.lookAt(rx + this.sway.x * dr * 0.25, ry, rz - this.sway.y * dr * 0.18);
+        const home = R.views.home;
+        const hs = 0.09;   // le regard flotte un peu avec la souris sur le bureau
+        const cam = this.camera;
+        cam.position.set(home.pos.x + this.sway.x * hs, home.pos.y + this.sway.y * hs * 0.4, home.pos.z).lerp(rc.position, b);
+        cam.quaternion.copy(home.quat).slerp(rc.quaternion, b);
+        let fov = lerp(home.fov, 26, b);
+        const v = R.viewEase;
+        if (v > 0) {
+          // Vers l'étagère : la caméra se redresse et recule, en passant un peu plus haut (un arc).
+          const sp = R.shelfPose();
+          cam.position.lerp(sp.pos, v);
+          cam.position.y += Math.sin(PI * v) * 0.9;
+          cam.quaternion.slerp(sp.quat, v);
+          fov = lerp(fov, sp.fov, v);
+        }
+        if (Math.abs(cam.fov - fov) > 1e-4) { cam.fov = fov; cam.updateProjectionMatrix(); }
+        // La carte posée sur le bureau disparaît dès que le livre s'ouvre.
+        R.note.visible = !!R.noteWanted && p < 0.02 && this.state !== 'empty' && !!this.source;
+      }
 
       // 6. La lumière : le jour s'efface au profit d'une seule lampe chaude.
       const nTarget = o_.theme === 'night' ? 1 : 0;
       if (!near(this.night, nTarget, 2e-3)) { this.night = damp(this.night, nTarget, 3.2, dt); busy = true; } else this.night = nTarget;
       const n = this.night;
-      this.amb.color.setRGB(1, lerp(1, 0.86, n), lerp(1, 0.7, n));
-      this.amb.intensity = lerp(0.68, 0.1, n);
-      this.sun.intensity = 0.365 * (1 - n);
+      if (this.room) {
+        // Lumière accordée à la pièce cuite : fin d'après-midi chaude le jour, presque rien la nuit.
+        this.amb.color.setRGB(1, lerp(0.9, 0.8, n), lerp(0.78, 0.62, n));
+        this.amb.intensity = lerp(0.6, 0.07, n);
+        this.sun.color.setRGB(1, 0.8, 0.6);
+        this.sun.intensity = 0.5 * (1 - n);
+        this.room.catcher.material.opacity = lerp(0.42, 0.6, n);
+      } else {
+        this.amb.color.setRGB(1, lerp(1, 0.86, n), lerp(1, 0.7, n));
+        this.amb.intensity = lerp(0.68, 0.1, n);
+        this.sun.intensity = 0.365 * (1 - n);
+      }
       if (this.sun.castShadow !== n < 0.985 || this.lamp.castShadow !== n > 0.015) moved = true;
       this.sun.castShadow = n < 0.985;
       let power = o_.lamp.power * 0.98 * n;
@@ -1159,7 +1217,8 @@
         this.lampAim.x = damp(this.lampAim.x, ax, o_.lamp.follow ? 7 : 3, dt);
         this.lampAim.z = damp(this.lampAim.z, az, o_.lamp.follow ? 7 : 3, dt);
         this.lamp.target.position.set(this.lampAim.x, 0, this.lampAim.z);
-        this.lamp.position.set(this.lampAim.x - 0.95, 2.9, this.lampAim.z - 0.5);
+        if (this.room && this.room.lampHead) this.lamp.position.copy(this.room.lampHead);   // la vraie lampe du bureau
+        else this.lamp.position.set(this.lampAim.x - 0.95, 2.9, this.lampAim.z - 0.5);
       }
 
       if (moved) this.renderer.shadowMap.needsUpdate = true;
