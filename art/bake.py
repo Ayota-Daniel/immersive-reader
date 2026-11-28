@@ -61,12 +61,16 @@ def select_only(objs, active=None):
     bpy.context.view_layer.objects.active = active or objs[0]
 
 
-def join_group(name, objs, planar=False):
+def join_group(name, objs, planar=False, margin=None):
     """Réunit les objets d'un groupe en un maillage « bake_<nom> » avec un seul dépliage UV.
 
     Les modèles importés gardent leur propre dépliage (propre, peu d'îlots) ; les objets modélisés par
     calcul reçoivent une projection automatique ; puis tous les îlots sont rangés ensemble dans la
-    texture (pack_islands), sans se chevaucher."""
+    texture (pack_islands), sans se chevaucher.
+
+    margin : None = marge fixe en part de l'image (8 pixels sur 4096) autour de chaque îlot ; ou une
+    marge en mètres (« ADD »), proportionnée à l'objet — pour un groupe aux milliers de petits îlots
+    (modèles simplifiés), où les marges fixes occuperaient presque toute l'image."""
     imported = [o for o in objs if len(o.data.uv_layers)]
     made = [o for o in objs if not len(o.data.uv_layers)]
     for o in imported:
@@ -115,7 +119,10 @@ def join_group(name, objs, planar=False):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, margin_method="FRACTION", margin=0.002)
+    if margin is None:
+        bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, margin_method="FRACTION", margin=0.002)
+    else:
+        bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, margin_method="ADD", margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
     return ob
 
@@ -202,9 +209,11 @@ def save_mask(img, path):
     bpy.data.images.remove(out)
 
 
-def run(out, sizes, night_div, lights, cycles, quick, only=None, masked=()):
+def run(out, sizes, night_div, lights, cycles, quick, only=None, masked=(), double=(), margins=None):
     """only : ne recuire que ces groupes (les autres textures déjà produites sont gardées).
-    masked : groupes dont on cuit aussi le masque de transparence (<groupe>_mask.png)."""
+    masked : groupes dont on cuit aussi le masque de transparence (<groupe>_mask.png).
+    double : groupes affichés des deux côtés (faces simples, comme des feuilles).
+    margins : marge de rangement des îlots par groupe (voir join_group)."""
     os.makedirs(out, exist_ok=True)
     sc = bpy.context.scene
     cycles(48 if quick else 320)
@@ -216,7 +225,7 @@ def run(out, sizes, night_div, lights, cycles, quick, only=None, masked=()):
         g = ob.get("bake")
         if ob.type == "MESH" and g in sizes:
             groups.setdefault(g, []).append(ob)
-    baked = {g: join_group(g, objs, planar=(g == "desk")) for g, objs in groups.items()}
+    baked = {g: join_group(g, objs, planar=(g == "desk"), margin=(margins or {}).get(g)) for g, objs in groups.items()}
 
     manifest = {"groups": {g: {k: [sizes[g][0] // (night_div if k == "night" else 1), sizes[g][1] // (night_div if k == "night" else 1)] for k in ("day", "night")} for g in baked}, "exposure": EXPOSURE}
     for kind in ("day", "night"):
@@ -249,6 +258,7 @@ def run(out, sizes, night_div, lights, cycles, quick, only=None, masked=()):
             save_mask(img, os.path.join(out, f"{g}_mask.png"))
             print(f"BAKED {g} mask {w}x{h}", flush=True)
     manifest["masked"] = sorted(g for g in masked if g in baked)
+    manifest["double"] = sorted(g for g in double if g in baked)
 
     # Export : les maillages cuits, sans matière (l'application pose les textures elle-même),
     # plus les repères (emplacements de livres, lampe…) et les deux caméras.

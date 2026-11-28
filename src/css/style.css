@@ -148,6 +148,10 @@ body[data-theme="night"] #theme { color: var(--accent); }
 body.set-open #openSettings { color: var(--accent); }
 body[data-view="home"] #closeBook, body[data-view="home"] #title { display: none; }
 body[data-view="reading"] #openLib { display: none; }
+/* Choix de la bibliothèque (pièce / couvertures) : sur l'accueil seulement, et seulement si la pièce existe. */
+#libView .ic-covers, body[data-libmode="covers"] #libView .ic-room { display: none; }
+body[data-libmode="covers"] #libView .ic-covers { display: block; }
+body:not(.room) #libView, body[data-view="reading"] #libView { display: none; }
 
 #bottombar {
   position: fixed; left: 0; right: 0; bottom: 0;
@@ -196,15 +200,17 @@ input[type="range"]::-moz-range-thumb { width: 8px; height: 8px; border-radius: 
   position: fixed; inset: 0; z-index: 20;
   display: flex; flex-direction: column;
   background: var(--c-bg); color: var(--c-ink);
+  /* Le fondu (opacité, visibilité) est mené image par image par app.js (fadeLibrary), PAS par une
+     transition CSS : à la fin d'une animation d'opacité accélérée, WebKitGTK rendait parfois une image
+     avec le panneau à opacité 0 — un « flash » de la pièce sombre en plein écran. */
   opacity: 0; visibility: hidden;
-  transition: opacity .45s var(--ease), visibility 0s linear .45s;
+  will-change: opacity;
 }
 body[data-theme="night"] #library {
   --c-bg: #17120e; --c-ink: #eadfcc; --c-muted: #9a8c78; --c-line: rgba(234, 223, 204, .1); --c-gold: #e39a48;
   --c-card: #241c16; --c-shadow: rgba(0, 0, 0, .55);
 }
-body.lib-open #library { opacity: 1; visibility: visible; transition: opacity .45s var(--ease); }
-#library > * { transform: translateY(10px); transition: transform .55s var(--ease); }
+#library > * { transform: translateY(10px); transition: transform .55s var(--ease); will-change: transform; }
 body.lib-open #library > * { transform: none; }
 
 .lib-top { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 34px clamp(24px, 4vw, 58px) 0; }
@@ -304,10 +310,35 @@ body.lib-open #library > * { transform: none; }
 #detail .d-none { margin-top: 50px; font: italic 16px/1.6 var(--serif); color: var(--c-muted); }
 #detail:not(.empty) .d-none, #detail.empty > :not(.d-none) { display: none; }
 
+#detail .d-close { display: none; }
+/* Une couverture choisie se signale par son trait doré (et se soulève au clavier) : pas de cadre en plus,
+   qui resterait en place quand la couverture monte. */
+#grid .open:focus-visible { outline: none; }
+
+/* Fenêtre étroite : la fiche glisse par-dessus la grille quand on choisit un livre (bouton ✕ ou clic à côté
+   pour la refermer) ; le choix pièce / couvertures reste dans l'en-tête. */
 @media (max-width: 980px) {
-  #detail { display: none; }
   .lib-bar { width: auto; }
-  .lib-top .seg.mode { display: none; }
+  #detail {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 4; width: min(400px, 100%); margin: 0;
+    padding: 64px 28px 40px; background: var(--c-bg); box-shadow: -30px 0 60px -30px var(--c-shadow);
+    transform: translateX(105%); visibility: hidden;
+    transition: transform .45s var(--ease), visibility 0s linear .45s;
+  }
+  #library.sheet #detail { transform: none; visibility: visible; transition: transform .45s var(--ease); }
+  #detail .d-close { display: grid; position: absolute; top: 18px; right: 18px; color: var(--c-ink); }
+  #detail .d-close:hover { background: var(--c-line); }
+  #detail .d-cover { width: min(100%, 38vh); margin: 0 auto; }
+  #detail .d-title { margin-top: 26px; }
+  #library::after { content: ""; position: fixed; inset: 0; z-index: 3; background: rgba(10, 6, 3, .28); opacity: 0; pointer-events: none; transition: opacity .35s; }
+  #library.sheet::after { opacity: 1; pointer-events: auto; }
+}
+@media (max-width: 860px) {
+  .brand .logo, .brand .sep { display: none; }
+  .lib-top { padding-top: 24px; }
+  .lib-bar { margin-top: 30px; }
+  #library .seg button { padding: 6px 11px; }
+  .search:focus-within input, .search input:not(:placeholder-shown) { width: 130px; }
 }
 /* ---------- Réglages ---------- */
 #settings {
@@ -393,9 +424,10 @@ body.shelf #roomUi { opacity: 1; visibility: visible; transition: opacity .6s va
 #roomMode button { padding: 8px 26px; border-radius: 999px; color: #f4ead8; font: 400 15px var(--serif); }
 #roomMode button[aria-pressed="true"] { background: #f1e7d4; color: #2a1d12; box-shadow: none; }
 #shelfHint {
-  position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
-  color: rgba(244, 234, 216, .75); font: italic 15px var(--serif); white-space: nowrap;
-  text-shadow: 0 1px 10px rgba(20, 10, 4, .8); pointer-events: none;
+  position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: calc(100% - 40px);
+  padding: 7px 16px; border-radius: 999px; background: rgba(28, 18, 12, .5); backdrop-filter: blur(6px);
+  color: rgba(244, 234, 216, .85); font: italic 14px/1.35 var(--serif); text-align: center;
+  pointer-events: none;
 }
 
 /* La carte de papier du livre sorti de l'étagère : bords déchirés, titre, progression, bouton « Ouvrir ». */
@@ -422,6 +454,18 @@ body.shelf #roomUi { opacity: 1; visibility: visible; transition: opacity .6s va
 }
 .paper .go:hover { background: #2d5548; }
 .paper .go svg { width: 20px; height: 20px; }
+@media (max-width: 860px), (max-height: 620px) {
+  .crumbs { top: 22px; gap: 10px; font-size: 17px; }
+  .crumbs svg { width: 24px; height: 24px; margin-right: 4px; }
+  #roomMode { top: 16px; }
+  #roomMode button { padding: 6px 16px; font-size: 14px; }
+  .paper { width: 220px; padding: 22px 24px 20px; }
+  .paper .t { font-size: 21px; }
+  .paper .go { margin-top: 14px; padding: 9px; font-size: 15px; }
+}
+@media (max-width: 620px) {
+  .crumbs .chev, .crumbs > span:last-child { display: none; }
+}
 body.shelf #stage { cursor: default; }
 body.shelf #stage.over-book { cursor: pointer; }
 body.shelf #stage.moving { cursor: grabbing; }

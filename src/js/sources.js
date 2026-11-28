@@ -25,9 +25,14 @@
   const invoke = TAURI ? TAURI.core.invoke : () => Promise.reject(new Error('no-native'));
   F.invoke = invoke;
   F.TAURI = TAURI;
-  // Adresses servies par Rust (protocole reader://, dont la forme diffère sous Windows).
-  F.APP_BASE = /Windows/.test(navigator.userAgent) ? 'http://reader.localhost/' : 'reader://localhost/';
-  F.COVER_BASE = F.APP_BASE + 'cover/';
+  // Serveur local de Rust (http://127.0.0.1:<port>/<jeton>/) : pages et couvertures. F.ready() le
+  // demande une fois au démarrage, avant le premier affichage de la bibliothèque.
+  F.PAGE_BASE = '';
+  F.COVER_BASE = '';
+  F.ready = async () => {
+    if (!F.PAGE_BASE) F.PAGE_BASE = await invoke('page_base');
+    F.COVER_BASE = F.PAGE_BASE + 'cover/';
+  };
 
   /** Source PDF ou CBZ ouverte par Rust. */
   class NativeSource {
@@ -45,7 +50,7 @@
     /** La page i, prête à devenir une texture : 8 octets d'en-tête (largeur, hauteur), puis RGBA. */
     async render(i, w, h) {
       // Serveur local de Rust (http://127.0.0.1:<port>/<jeton>/) : bien plus rapide que l'IPC pour 8 Mo.
-      if (!F.PAGE_BASE) F.PAGE_BASE = await invoke('page_base');
+      if (!F.PAGE_BASE) await F.ready();
       const r = await fetch(F.PAGE_BASE + 'page/' + this.id + '/' + i + '?w=' + w + '&h=' + h);
       if (!r.ok) throw new Error(await r.text());
       const buf = await r.arrayBuffer();

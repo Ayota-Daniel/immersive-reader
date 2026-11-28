@@ -11,3 +11,9 @@ strip = true
 # Les dépendances (décodage d'images, compression) restent rapides même en mode debug.
 [profile.dev.package."*"]
 opt-level = 3
+
+# Le rendu des pages (mise à l'échelle, pose sur le papier) aussi : sans optimisation, `npm run dev`
+# mettait ~0,9 s par page au lieu de quelques dizaines de ms, et les pages découvertes en tournant
+# restaient blanches le temps d'arriver.
+[profile.dev.package.immersive-reader]
+opt-level = 3

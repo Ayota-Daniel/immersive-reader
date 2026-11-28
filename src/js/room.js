@@ -319,7 +319,7 @@
           uniforms: { dayMap: { value: null }, nightMap: { value: null }, maskMap: { value: null }, uNight: this.uni.uNight, uHasNight: { value: 0 } },
           vertexShader: BAKED_VS, fragmentShader: BAKED_FS,
           defines: masked ? { MASKED: 1 } : {},
-          side: masked ? T.DoubleSide : T.FrontSide,
+          side: masked || (manifest.double || []).includes(g) ? T.DoubleSide : T.FrontSide,
         });
         if (masked) loads.push(loadTexture(`room/${g}_mask.png`, r, 1).then((t) => { t.generateMipmaps = false; t.minFilter = T.LinearFilter; mat.uniforms.maskMap.value = t; }));
         this.mats[g] = mat;
@@ -404,6 +404,16 @@
     }
 
     /* ----- Caméra de l'étagère (avec le déplacement le long des rayons) ----- */
+    /** Champ de vision vertical pour une fenêtre de proportions aspect : les vues ont été cadrées dans
+     *  Blender pour 1480 × 960 ; une fenêtre plus étroite (moitié d'écran, portrait) élargit le champ
+     *  pour garder la même largeur de scène, au lieu de rogner les côtés (la carte, la lampe, la tasse).
+     *  maxGain limite l'élargissement (l'étagère : au-delà, on verrait le plafond). */
+    fitFov(fov, aspect, maxGain = 2) {
+      const REF = 1480 / 960;
+      if (!(aspect > 0) || aspect >= REF) return fov;
+      const t = Math.tan((fov * PI) / 360) * Math.min(maxGain, REF / aspect);
+      return Math.min(100, (Math.atan(t) * 360) / PI);
+    }
     shelfPose() {
       const v = this.views.shelf;
       return { pos: v.pos.clone().add(new T.Vector3(this.panNow.x, this.panNow.y, 0)), quat: v.quat, fov: v.fov };

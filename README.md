@@ -1,6 +1,6 @@
 # Immersive Reader — Tauri + Rust
 
-**Un lecteur de PDF et de CBZ qui se manipule comme un vrai livre**, dans une pièce en 3D.
+**Un lecteur de PDF, de CBZ et de CBR qui se manipule comme un vrai livre**, dans une pièce en 3D.
 
 À l'ouverture, on est assis à son bureau : le dernier livre lu attend, fermé, avec à côté un petit
 papier qui dit où l'on s'est arrêté (« Chapitre 4 · p. 42 »). Autour : la tasse de café, le carnet,
@@ -83,7 +83,7 @@ python3 -I scripts/fetch-polyhaven.py
 blender -b --factory-startup -P art/room.py -- preview art/out
 # cuisson complète (~12 min sur une GTX 1070 Ti) et export vers l'application
 blender -b --factory-startup -P art/room.py -- bake src/room
-# ne recuire qu'un groupe (desk, props, case, shell)
+# ne recuire qu'un groupe (desk, props, case, shell, plants, ivy)
 blender -b --factory-startup -P art/room.py -- bake src/room --only=desk
 # ouvrir la scène dans Blender pour la retoucher
 blender -b --factory-startup -P art/room.py -- save art/out/room.blend
@@ -122,6 +122,7 @@ reader/
 │   ├── src/books/mod.rs      Ouverture d'un livre, rendu d'une page prête pour la carte graphique
 │   ├── src/books/meta.rs     Informations d'un livre : ComicInfo.xml, chapitres
 │   ├── src/books/zip.rs      Lecture des CBZ (ZIP, ZIP64) sans les charger en entier
+│   ├── src/books/rar.rs      Lecture des CBR (RAR 4 et 5, y compris les « .cbz » qui sont des RAR)
 │   ├── src/books/pdf.rs      Rendu des PDF par poppler
 │   └── tests/real_books.rs   Essai chronométré sur de vrais livres
 └── scripts/
@@ -154,7 +155,10 @@ Deux points d'architecture méritent une explication :
   Sous Linux, une grosse réponse de l'IPC ou d'un protocole personnalisé est lue par petits morceaux
   sur le fil principal de l'application : une page de 8 Mo prenait ~250 ms et bloquait l'affichage
   (images de 136 ms). Le serveur n'écoute que sur `127.0.0.1`, sur un port aléatoire, et n'accepte que
-  les adresses qui commencent par un jeton aléatoire de 128 bits connu de la seule page.
+  les adresses qui commencent par un jeton aléatoire de 128 bits connu de la seule page. Les
+  couvertures de la bibliothèque passent aussi par lui : la même adresse marche dans l'application
+  construite et sous `npm run dev` (page servie en `http://127.0.0.1:1430`, origine acceptée
+  seulement dans un build de debug).
 - **NVIDIA + Wayland** : WebKitGTK s'arrête sur « Error 71 (Protocol error) » avec ce pilote. Immersive Reader
   positionne lui-même `__NV_DISABLE_EXPLICIT_SYNC=1` au démarrage (sans effet sur les autres GPU), ce
   qui garde le rendu matériel sans copie. En dernier recours, `WEBKIT_DISABLE_DMABUF_RENDERER=1`
@@ -221,7 +225,9 @@ IMMERSIVE_SMOKE=/tmp/reader-test python3 -I scripts/measure.py --out /tmp/reader
 Autres modes : `IMMERSIVE_SMOKE_IDLE=12` (rester immobile, pour mesurer le repos) et
 `IMMERSIVE_SMOKE_LIBRARY=<dossier>` (parcours du dossier, couvertures et informations, puis bureau,
 collection, étagère 3D, livre sorti, lecture et nuit, avec une capture d'écran de chaque vue dans le
-dossier de test). `IMMERSIVE_SMOKE_SIZE=1480x960` fixe la taille de la fenêtre (Hyprland). Une
+dossier de test). `IMMERSIVE_SMOKE_SCRIPT=<fichier.js>` joue un scénario écrit à la main (le corps
+d'une fonction asynchrone qui reçoit `ctx` : voir `runScript` dans `app.js`), après le démarrage
+normal. `IMMERSIVE_SMOKE_SIZE=1480x960` fixe la taille de la fenêtre (Hyprland). Une
 bibliothèque de test (dont une série avec `ComicInfo.xml` et chapitres) :
 
 ```bash
@@ -237,7 +243,10 @@ python3 -I scripts/make-test-library.py /tmp/biblio-test
 - **PDF sous Linux uniquement** (poppler). Sous Windows ou macOS, l'application se compile mais
   refuse les PDF : il faudrait brancher pdfium (`pdfium-render`) dans `src-tauri/src/books/pdf.rs`.
 - **AVIF** dans les CBZ : non décodé (page blanche). JPEG, PNG, WebP, GIF et BMP le sont.
-- **CBR (RAR)**, **PDF protégés par mot de passe** : non pris en charge, comme avant.
+- **PDF et archives protégés par mot de passe** : non pris en charge.
+- **CBR (RAR)** : lus par la bibliothèque unrar de RARLAB (compilée avec l'application, sous sa
+  propre licence, lecture seule). Le format est reconnu aux premiers octets : un « .cbz » qui est en
+  réalité un RAR s'ouvre normalement. Une archive RAR « solide » est décompressée en une fois en mémoire.
 - **Glisser-déposer** : il passe par Tauri, qui fournit le vrai chemin des fichiers (un livre déposé
   peut donc être rouvert plus tard, ce que la version navigateur ne permettait pas).
 - La version « navigateur seul » (`server.js`) n'existe plus : la lecture des livres est faite par Rust.
@@ -250,4 +259,5 @@ python3 -I scripts/make-test-library.py /tmp/biblio-test
 | [Tauri](https://tauri.app) | MIT / Apache 2.0 |
 | [poppler](https://poppler.freedesktop.org) (bibliothèque système, liée dynamiquement) | GPL |
 | Crates Rust : image, fast_image_resize, flate2, walkdir, serde | MIT / Apache 2.0 |
+| [UnRAR](https://www.rarlab.com) (source C++ de RARLAB, via les crates `unrar` / `unrar_sys`) | licence UnRAR : libre pour décompresser, interdit de s'en servir pour recréer le compresseur RAR |
 | Modèles [Poly Haven](https://polyhaven.com) (plantes, cadres, livres, vases, service à thé, chandeliers), cuits dans `src/room/` | CC0 |

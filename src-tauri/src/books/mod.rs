@@ -6,6 +6,7 @@
 //! la carte graphique SANS repasser par un canvas : ce sont directement les pixels RGBA de la texture.
 
 pub mod meta;
+pub mod rar;
 pub mod zip;
 /// PDF : poppler sous Linux. Ailleurs (Windows, macOS), un module vide qui refuse les PDF proprement ;
 /// il faudrait y brancher pdfium (pdfium-render) pour les prendre en charge.
@@ -64,6 +65,8 @@ pub const MAX_TEX: usize = 4096;
 pub enum Source {
     /// `comic` : le fichier ComicInfo.xml de l'archive, s'il y en a un.
     Cbz { file: File, entries: Vec<zip::Entry>, comic: Option<zip::Entry> },
+    /// Archive RAR (CBR, ou CBZ qui est en fait un RAR) ; les noms des pages sont dans `RarSource::names`.
+    Rar(rar::RarSource),
     Pdf(pdf::PdfDoc),
 }
 
@@ -99,7 +102,7 @@ pub struct Rgb {
 
 pub fn title_of(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    for ext in [".pdf", ".cbz", ".zip"] {
+    for ext in [".pdf", ".cbz", ".zip", ".cbr", ".rar"] {
         if lower.ends_with(ext) {
             return name[..name.len() - ext.len()].to_string();
         }
@@ -117,13 +120,16 @@ impl Book {
         let lower = name.to_ascii_lowercase();
         let title = title_of(&name);
         let book = |source, kind, pages| Book { source, kind, title: title.clone(), name: name.clone(), size, path: path.to_path_buf(), pages };
-        if head.starts_with(b"%PDF") || lower.ends_with(".pdf") {
+        // Les premiers octets d'abord : un « .cbz » est parfois un RAR renommé, et inversement.
+        let (is_pdf, is_zip, is_rar) = (head.starts_with(b"%PDF"), head.starts_with(b"PK"), head.starts_with(b"Rar!"));
+        let magic = is_pdf || is_zip || is_rar;
+        if is_pdf || (!magic && lower.ends_with(".pdf")) {
             drop(file);
             let doc = pdf::PdfDoc::open(path)?;
             let pages = doc.pages;
             return Ok(book(Source::Pdf(doc), "pdf", pages));
         }
-        if head.starts_with(b"PK") || lower.ends_with(".cbz") || lower.ends_with(".zip") {
+        if is_zip || (!magic && (lower.ends_with(".cbz") || lower.ends_with(".zip"))) {
             let all = zip::read_directory(&file, size)?;
             let comic = all
                 .iter()
@@ -137,8 +143,15 @@ impl Book {
             let pages = entries.len();
             return Ok(book(Source::Cbz { file, entries, comic }, "cbz", pages));
         }
-        if head.starts_with(b"Rar!") || lower.ends_with(".cbr") {
-            return Err(BookError::new("cbr"));
+        if is_rar || (!magic && (lower.ends_with(".cbr") || lower.ends_with(".rar"))) {
+            drop(file);
+            let mut src = rar::RarSource::open(path, |n| zip::is_image(n) && !zip::is_junk(n))?;
+            src.names.sort_by(|a, b| zip::natural_cmp(a, b));
+            if src.names.is_empty() {
+                return Err(BookError::new("no-images"));
+            }
+            let pages = src.names.len();
+            return Ok(book(Source::Rar(src), "cbz", pages));
         }
         Err(BookError::new("unsupported"))
     }
@@ -172,6 +185,17 @@ impl Book {
                     }
                 }
             }
+            Source::Rar(src) => {
+                for i in [1usize, 2, 3, 4, 0].into_iter().filter(|&i| i < src.names.len()).take(4) {
+                    if let Ok(bytes) = src.read(&src.names[i]) {
+                        if let Ok((w, h)) = image::ImageReader::new(Cursor::new(&bytes[..])).with_guessed_format().map_err(|_| ()).and_then(|r| r.into_dimensions().map_err(|_| ())) {
+                            if h > 0 {
+                                out.push(w as f64 / h as f64);
+                            }
+                        }
+                    }
+                }
+            }
             Source::Pdf(doc) => {
                 for i in [1usize, 2, 3, 4, 0].into_iter().filter(|&i| i < doc.pages).take(4) {
                     if let Some((w, h)) = doc.page_size(i) {
@@ -190,6 +214,7 @@ impl Book {
         }
         match &self.source {
             Source::Cbz { file, entries, .. } => decode(&zip::read_entry(file, &entries[i])?),
+            Source::Rar(src) => decode(&src.read(&src.names[i])?),
             Source::Pdf(doc) => doc.render(i, max_w, max_h),
         }
     }
@@ -208,6 +233,12 @@ impl Book {
             Source::Cbz { file, entries, comic } => {
                 let mut m = comic.as_ref().and_then(|e| zip::read_entry(file, e).ok()).map(|b| meta::from_comicinfo(&b)).unwrap_or_default();
                 let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+                (m.chapters, m.chapter_names) = meta::chapters_from_folders(&names);
+                m
+            }
+            Source::Rar(src) => {
+                let mut m = src.comic.as_ref().and_then(|n| src.read(n).ok()).map(|b| meta::from_comicinfo(&b)).unwrap_or_default();
+                let names: Vec<&str> = src.names.iter().map(|n| n.as_str()).collect();
                 (m.chapters, m.chapter_names) = meta::chapters_from_folders(&names);
                 m
             }
@@ -395,7 +426,11 @@ mod tests {
     fn detects_formats() {
         let mut f = tempfile::Builder::new().suffix(".cbr").tempfile().unwrap();
         f.write_all(b"Rar!\x1a\x07").unwrap();
-        assert_eq!(Book::open(f.path()).err().unwrap().code, "cbr");
+        assert!(["bad-rar", "no-images"].contains(&Book::open(f.path()).err().unwrap().code));
+        // Un « .cbz » qui est en réalité un RAR est reconnu à ses premiers octets, pas à son nom.
+        let mut f = tempfile::Builder::new().suffix(".cbz").tempfile().unwrap();
+        f.write_all(b"Rar!\x1a\x07\x01\x00").unwrap();
+        assert!(["bad-rar", "no-images"].contains(&Book::open(f.path()).err().unwrap().code), "read as RAR, not as ZIP");
         let mut f = tempfile::Builder::new().suffix(".txt").tempfile().unwrap();
         f.write_all(b"hello").unwrap();
         assert_eq!(Book::open(f.path()).err().unwrap().code, "unsupported");

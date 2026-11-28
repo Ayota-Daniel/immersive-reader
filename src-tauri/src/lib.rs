@@ -56,36 +56,10 @@ fn close_book(state: State<'_, AppState>, id: u32) {
     state.books.lock().unwrap().remove(&id);
 }
 
-/* ----- Protocole reader:// : les couvertures de la bibliothèque (petits JPEG) -----
-     reader://localhost/cover/<fichier>.jpg
-   Les pages, elles, passent par le serveur local (pageserver.rs) : voir pourquoi en tête de ce fichier. */
-
-/// Adresse de base des pages, pour la vue 3D.
+/// Adresse de base du serveur local (pages de la vue 3D et couvertures de la bibliothèque).
 #[tauri::command]
 fn page_base(state: State<'_, AppState>) -> String {
     state.page_base.clone()
-}
-
-fn respond(status: u16, ctype: &str, body: Vec<u8>) -> tauri::http::Response<Vec<u8>> {
-    tauri::http::Response::builder()
-        .status(status)
-        .header("Content-Type", ctype)
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Cache-Control", if status == 200 && ctype == "image/jpeg" { "max-age=31536000, immutable" } else { "no-store" })
-        .body(body)
-        .unwrap()
-}
-
-fn serve_reader(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
-    let state = app.state::<AppState>();
-    let path = uri.path();
-    if let Some(name) = path.strip_prefix("/cover/") {
-        return match state.lib.read_cover(name) {
-            Some(bytes) => respond(200, "image/jpeg", bytes),
-            None => respond(404, "text/plain", b"missing".to_vec()),
-        };
-    }
-    respond(404, "text/plain", b"not-found".to_vec())
 }
 
 #[derive(Serialize)]
@@ -172,7 +146,7 @@ async fn scan_folder(dir: String) -> Result<Vec<Found>, String> {
 async fn pick_books(window: tauri::WebviewWindow) -> Result<Vec<Found>, String> {
     use tauri_plugin_dialog::DialogExt;
     blocking(move || {
-        let files = window.dialog().file().set_parent(&window).add_filter("PDF, CBZ", &["pdf", "cbz", "zip", "PDF", "CBZ"]).blocking_pick_files();
+        let files = window.dialog().file().set_parent(&window).add_filter("PDF, CBZ, CBR", &["pdf", "cbz", "zip", "cbr", "rar", "PDF", "CBZ", "CBR"]).blocking_pick_files();
         files
             .unwrap_or_default()
             .into_iter()
@@ -209,13 +183,16 @@ fn take_pending(state: State<'_, AppState>) -> Option<String> {
 
 /// Mode auto-test : None, ou { idle, library }.
 ///   IMMERSIVE_SMOKE_IDLE=<s>        rester immobile (mesure de la consommation au repos) ;
-///   IMMERSIVE_SMOKE_LIBRARY=<dossier> tester la bibliothèque (parcours du dossier, couvertures, vues, ouverture).
+///   IMMERSIVE_SMOKE_LIBRARY=<dossier> tester la bibliothèque (parcours du dossier, couvertures, vues, ouverture) ;
+///   IMMERSIVE_SMOKE_SCRIPT=<fichier.js> jouer un scénario écrit à la main (voir runScript dans app.js).
 #[tauri::command]
 fn smoke_config(state: State<'_, AppState>) -> Option<serde_json::Value> {
     state.smoke.as_ref()?;
     let idle: f64 = std::env::var("IMMERSIVE_SMOKE_IDLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let library = std::env::var("IMMERSIVE_SMOKE_LIBRARY").ok();
-    Some(serde_json::json!({ "idle": idle, "library": library }))
+    // Scénario libre (développement) : un fichier JavaScript exécuté dans la page.
+    let script = std::env::var_os("IMMERSIVE_SMOKE_SCRIPT").and_then(|p| std::fs::read_to_string(p).ok());
+    Some(serde_json::json!({ "idle": idle, "library": library, "script": script }))
 }
 
 #[tauri::command]
@@ -310,12 +287,6 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        // Couvertures : lues sur un fil de travail, jamais sur celui de l'interface.
-        .register_asynchronous_uri_scheme_protocol("reader", |ctx, req, responder| {
-            let app = ctx.app_handle().clone();
-            let uri = req.uri().clone();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(serve_reader(&app, &uri)));
-        })
         .setup(move |app| {
             let data = match &smoke {
                 Some(dir) => dir.join("profile"),
@@ -327,7 +298,7 @@ pub fn run() {
             }
             let lib = Library::open(&data);
             let books: pageserver::Books = Arc::new(Mutex::new(HashMap::new()));
-            let server = pageserver::PageServer::start(books.clone())?;
+            let server = pageserver::PageServer::start(books.clone(), lib.clone())?;
             app.manage(AppState { books, page_base: server.base, next: AtomicU32::new(1), lib, pending: Mutex::new(pending), smoke: smoke.clone() });
 
             let mut win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))

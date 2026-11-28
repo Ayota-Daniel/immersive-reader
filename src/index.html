@@ -52,6 +52,11 @@
   </div>
   <div id="title"></div>
   <div class="tools">
+    <!-- Vue de la bibliothèque (pièce en 3D ou couvertures), au choix depuis l'accueil -->
+    <button id="libView" class="icon" type="button">
+      <svg class="ic-room" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3.500h14v13H3zM3 8h14M3 12.500h14M5.500 4.500v3M7.200 5v2.500M12 9v3M13.700 9.500V12M6 13.500v2.500"/></svg>
+      <svg class="ic-covers" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.500 3.500h5v6h-5zM11.500 3.500h5v6h-5zM3.500 12h5v4.500h-5zM11.500 12h5v4.500h-5z"/></svg>
+    </button>
     <button id="theme" class="icon" type="button" data-t-title="top.theme">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.500 12.200A6 6 0 017.800 4.500a6 6 0 107.700 7.700z"/></svg>
     </button>
@@ -129,6 +134,7 @@
       <p id="libEmpty"></p>
     </div>
     <aside id="detail" aria-live="polite">
+      <button class="d-close icon" type="button" data-t-title="top.close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
       <div class="d-cover"></div>
       <h3 class="d-title"></h3>
       <div class="d-sub"></div>

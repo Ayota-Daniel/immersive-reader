@@ -60,6 +60,29 @@
   // rate = vitesse de rapprochement ; dt = temps écoulé depuis l'image précédente (en secondes).
   const damp = (cur, target, rate, dt) => target + (cur - target) * Math.exp(-rate * dt);
 
+  /**
+   * Ombres adoucies sur le papier : une ombre ne retire au plus que `k` de la lumière directe.
+   * Le papier est translucide et la pièce renvoie de la lumière : sans cela, la feuille qu'on tourne
+   * noircissait presque toute la page de dessous (surtout la nuit, où la lampe est seule à éclairer).
+   */
+  function softShadows(mat, k, paper) {
+    const chunk = T.ShaderChunk.lights_fragment_begin.replace(/directLight\.color \*= (.+?) : 1\.0;/g, `directLight.color *= mix( 1.0, ( $1 : 1.0 ), ${k.toFixed(2)} );`);
+    // paper : éclairage du papier. Il diffuse et laisse passer un peu de lumière : une face tournée
+    // à l'opposé de la lampe reste claire (au lieu de noircir), et le passage de la face éclairée à
+    // la face à contre-jour est continu — plus de marbrures sombres sur une feuille qui se lève.
+    // Même formule pour les pages posées et les feuilles en vol : aucun saut de teinte à l'atterrissage.
+    const lambert = T.ShaderChunk.lights_lambert_pars_fragment.replace(
+      'float dotNL = saturate( dot( geometry.normal, directLight.direction ) );',
+      'float dotNL = dot( geometry.normal, directLight.direction ); dotNL = dotNL >= 0.0 ? 0.25 + 0.75 * dotNL : 0.25 + 0.2 * dotNL;');
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', chunk);
+      if (paper) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_lambert_pars_fragment>', lambert);
+    };
+    mat.customProgramCacheKey = () => 'soft-shadow-' + k + (paper ? '-paper' : '');
+    return mat;
+  }
+  const PAPER_SHADOW = 0.5;
+
   /** Texture de la tranche du bloc de pages : de fines lignes beiges légèrement irrégulières (les feuilles empilées). */
   function edgeTexture() {
     const c = document.createElement('canvas');
@@ -103,7 +126,7 @@
         if (sign > 0) idx.push(a, b, c, c, b, d); else idx.push(a, c, b, c, d, b);
       }
       tg.setIndex(idx);
-      this.topMat = new T.MeshLambertMaterial({ map: book.tex.blank, vertexColors: true });
+      this.topMat = softShadows(new T.MeshLambertMaterial({ map: book.tex.blank, vertexColors: true }), PAPER_SHADOW, true);
       this.top = new T.Mesh(tg, this.topMat);
       this.top.receiveShadow = true;
       this.top.frustumCulled = false;
@@ -288,8 +311,8 @@
         g.setIndex(index);
         return g;
       };
-      this.matA = new T.MeshLambertMaterial({ map: book.tex.blank, side: T.FrontSide, vertexColors: true });
-      this.matB = new T.MeshLambertMaterial({ map: book.tex.blank, side: T.BackSide, vertexColors: true });
+      this.matA = softShadows(new T.MeshLambertMaterial({ map: book.tex.blank, side: T.FrontSide, vertexColors: true }), PAPER_SHADOW, true);
+      this.matB = softShadows(new T.MeshLambertMaterial({ map: book.tex.blank, side: T.BackSide, vertexColors: true }), PAPER_SHADOW, true);
       this.front = new T.Mesh(mk(this.uvA), this.matA);
       this.back = new T.Mesh(mk(this.uvB), this.matB);
       this.front.castShadow = true;
@@ -484,9 +507,11 @@
       this.sun.position.set(-2.6, 4.6, -1.2);
       this.sun.castShadow = true;
       const sh = this.sun.shadow;
-      sh.mapSize.set(1024, 1024);
-      sh.camera.left = sh.camera.bottom = -2.3;
-      sh.camera.right = sh.camera.top = 2.3;
+      // Carte d'ombre serrée autour du livre (2048 px pour ±1,5) : trois fois plus fine qu'avant, sinon
+      // l'ombre d'une feuille qui se lève se détachait de la reliure en gros pixels flous.
+      sh.mapSize.set(2048, 2048);
+      sh.camera.left = sh.camera.bottom = -1.5;
+      sh.camera.right = sh.camera.top = 1.5;
       sh.camera.near = 1;
       sh.camera.far = 12;
       sh.bias = -0.0006;
@@ -494,7 +519,7 @@
       this.lamp = new T.SpotLight(0xffb060, 0, 0, 0.6, 0.8, 0);
       this.lamp.castShadow = false;
       const ls = this.lamp.shadow;
-      ls.mapSize.set(1024, 1024);
+      ls.mapSize.set(2048, 2048);
       ls.camera.near = 0.6;
       ls.camera.far = 9;
       ls.bias = -0.0009;
@@ -518,8 +543,8 @@
         this.invalidate();
       });
       this.boxGeo = new T.BoxGeometry(1, 1, 1);
-      this.coverMat = new T.MeshLambertMaterial({ color: new T.Color(0x1f3a2e).convertSRGBToLinear() });
-      this.edgeMat = new T.MeshLambertMaterial({ map: edgeTexture(), side: T.DoubleSide });
+      this.coverMat = softShadows(new T.MeshLambertMaterial({ color: new T.Color(0x1f3a2e).convertSRGBToLinear() }), 0.7);
+      this.edgeMat = softShadows(new T.MeshLambertMaterial({ map: edgeTexture(), side: T.DoubleSide }), PAPER_SHADOW);
       this.proxyMat = new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
       this.paperColor = new T.Color(1, 1, 1);
 
@@ -821,6 +846,35 @@
       f.sheet.pinch(NS, j, 2);
       f.hand = { t: 0, D: 0.62 / this.opt.speed };
     }
+    /**
+     * Feuille en vol qui retombe du côté `dir` (vers la droite pour dir = +1) et que l'on n'est pas en
+     * train de tenir. C'est elle qu'il faut reprendre pour tourner dans ce sens : elle est AU-DESSUS du
+     * bloc. Détacher le feuillet suivant, dessous, l'obligeait à traverser celle-ci : la nouvelle feuille,
+     * tirée vers le haut par la main mais retenue sous l'autre, s'écrasait en lambeaux.
+     */
+    falling(dir) {
+      const fl = this.flights;
+      const f = dir > 0 ? fl[fl.length - 1] : fl[0];
+      return f && f !== this.dragging && f.target === (dir > 0 ? 0 : 1) ? f : null;
+    }
+    /** Reprend une feuille déjà en vol et la fait passer de l'autre côté, la main partant de là où est le bord. */
+    relead(f, dir, zn) {
+      const j = Math.round(((clamp(zn, -0.92, 0.92) + 1) / 2) * NZ);
+      const p = f.sheet.pos.array, o = (NS * (NZ + 1) + j) * 3;
+      const yr = Math.min(this.env().g, this.hL, this.hR);
+      const ang = clamp(Math.atan2(p[o + 1] - yr, p[o]), 0, PI);
+      // Avancement de la main (0 … 1) qui correspond à cet angle : e(t) = 1,3 t − 0,3 t³ est croissante.
+      const e = clamp((dir > 0 ? ang : PI - ang) / (0.76 * PI), 0, 1);
+      let lo = 0, hi = 1;
+      for (let it = 0; it < 20; it++) { const m = (lo + hi) / 2; if (1.3 * m - 0.3 * m * m * m < e) lo = m; else hi = m; }
+      f.sheet.pinch(NS, j, 2);
+      f.dir = dir;
+      f.target = dir > 0 ? 1 : 0;
+      f.age = 0;
+      f.done = false;
+      f.hand = { t: lo, D: 0.62 / this.opt.speed };
+      this.changed();
+    }
     /** La feuille est retombée : elle redevient un feuillet du bloc où elle a atterri. */
     land(f) {
       if (f.target === 1) this.leftCount += f.count; else this.rightCount += f.count;
@@ -847,13 +901,17 @@
     /** Page suivante (ou fermer le livre à la dernière page). */
     next(twist) {
       if (!this.canTurn()) return;
-      if (this.rightCount > 1) { this.lead(this.launch(1, 1), this.cornerFor(twist)); this.hooks.turn('page'); }
+      const back = this.falling(1);
+      if (back) { this.relead(back, 1, this.cornerFor(twist)); this.hooks.turn('page'); }
+      else if (this.rightCount > 1) { this.lead(this.launch(1, 1), this.cornerFor(twist)); this.hooks.turn('page'); }
       else if (!this.flights.length) this.close();
     }
     /** Page précédente (ou fermer le livre à la première page). */
     prev(twist) {
       if (!this.canTurn()) return;
-      if (this.leftCount > 1) { this.lead(this.launch(-1, 1), this.cornerFor(twist)); this.hooks.turn('page'); }
+      const back = this.falling(-1);
+      if (back) { this.relead(back, -1, this.cornerFor(twist)); this.hooks.turn('page'); }
+      else if (this.leftCount > 1) { this.lead(this.launch(-1, 1), this.cornerFor(twist)); this.hooks.turn('page'); }
       else if (!this.flights.length) this.close();
     }
     /** Saute directement à une double page : tous les feuillets intermédiaires partent en une seule liasse. */
@@ -871,10 +929,21 @@
     /** Début du geste. (x, z) = point du livre sous la souris. Renvoie faux s'il n'y a rien à tourner. */
     grab(x, z) {
       if (!this.canTurn()) return false;
-      this.landAll();
       const dir = x > 0 ? 1 : -1;
-      if (dir > 0 ? this.rightCount <= 1 : this.leftCount <= 1) return false;
-      const f = this.launch(dir, 1);
+      // Une feuille qui retombe de ce côté est au-dessus : c'est elle que la main attrape. Sinon on
+      // détache le feuillet du dessus ; les feuilles encore en vol continuent leur chemin (elles ne
+      // disparaissent plus d'un coup comme avant).
+      let f = this.falling(dir);
+      if (f) {
+        f.hand = null;
+        f.dir = dir;
+        f.count = f.count || 1;
+        f.age = 0;
+        f.done = false;
+      } else {
+        if (dir > 0 ? this.rightCount <= 1 : this.leftCount <= 1) return false;
+        f = this.launch(dir, 1);
+      }
       const i = clamp(Math.round((Math.abs(x) / this.W) * NS), Math.round(NS * 0.3), NS);
       const j = clamp(Math.round((z / H + 0.5) * NZ), 0, NZ);
       f.sheet.pinch(i, j);
@@ -1165,7 +1234,7 @@
         const cam = this.camera;
         cam.position.set(home.pos.x + this.sway.x * hs, home.pos.y + this.sway.y * hs * 0.4, home.pos.z).lerp(rc.position, b);
         cam.quaternion.copy(home.quat).slerp(rc.quaternion, b);
-        let fov = lerp(home.fov, 26, b);
+        let fov = lerp(R.fitFov(home.fov, cam.aspect), 26, b);
         const v = R.viewEase;
         if (v > 0) {
           // Vers l'étagère : la caméra se redresse et recule, en passant un peu plus haut (un arc).
@@ -1173,7 +1242,7 @@
           cam.position.lerp(sp.pos, v);
           cam.position.y += Math.sin(PI * v) * 0.9;
           cam.quaternion.slerp(sp.quat, v);
-          fov = lerp(fov, sp.fov, v);
+          fov = lerp(fov, R.fitFov(sp.fov, cam.aspect, 1.3), v);
         }
         if (Math.abs(cam.fov - fov) > 1e-4) { cam.fov = fov; cam.updateProjectionMatrix(); }
         // La carte posée sur le bureau disparaît dès que le livre s'ouvre.

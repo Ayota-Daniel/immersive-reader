@@ -37,7 +37,14 @@ rng = random.Random(7)
 #   props : les objets posés sur le bureau
 #   case  : l'étagère murale et son décor
 #   shell : les murs, le sol, la fenêtre, la chaise
-BAKE_SIZE = {"desk": (4096, 2048), "props": (2048, 2048), "case": (4096, 4096), "shell": (2048, 2048), "plants": (2048, 2048)}
+BAKE_SIZE = {"desk": (4096, 2048), "props": (2048, 2048), "case": (4096, 4096), "shell": (2048, 2048), "plants": (2048, 2048), "ivy": (1024, 1024)}
+# Le lierre a son propre groupe : ses milliers de petites feuilles (chacune un îlot avec sa marge)
+# écrasaient le rangement de l'étagère, qui n'occupait plus qu'un coin de sa texture. Feuilles à une
+# seule face : affichées des deux côtés.
+DOUBLE = {"ivy"}
+# L'étagère porte les modèles simplifiés (bougeoirs, service à thé…) : des milliers de petits îlots.
+# Marge proportionnée (4 mm) au lieu de 8 pixels chacun, qui laissaient l'étagère dans un coin.
+MARGINS = {"case": 0.004}
 MASKED = {"plants"}   # groupes aux feuilles découpées : on cuit aussi un masque de transparence
 NIGHT_DIV = 2   # la nuit, la lumière est douce : textures deux fois plus petites (cuites en grand puis réduites : moins de grain)
 
@@ -652,8 +659,8 @@ def build():
                 slots.append(empty(f"slot_{row}_{bay}_{len(slots)}", (x0, C["y0"] + 0.02, z), {"width": x1 - x0, "depth": C["y1"] - C["y0"] - 0.04, "height": clear, "row": row, "bay": bay}))
     # Sur le dessus de l'étagère : lierre retombant et une pile de livres.
     lathe("top_pot", [(0.0, 0.0), (0.06, 0.0), (0.075, 0.11), (0.07, 0.11), (0.0, 0.1)], terracotta, "case", at=(-1.2, 0.9, top_z))
-    ivy("top_ivy", (-1.2, 0.86, top_z + 0.1), 9, 0.9, leaf, "case", spread=0.6, droop=0.7)
-    ivy("top_ivy_b", (-1.18, 0.88, top_z + 0.1), 6, 0.5, leaf2, "case", spread=0.9, droop=0.3)
+    ivy("top_ivy", (-1.2, 0.86, top_z + 0.1), 9, 0.9, leaf, "ivy", spread=0.6, droop=0.7)
+    ivy("top_ivy_b", (-1.18, 0.88, top_z + 0.1), 6, 0.5, leaf2, "ivy", spread=0.9, droop=0.3)
     for k in range(4):
         book_block(f"top_book_{k}", 0.9 + rng.uniform(-0.01, 0.01), 0.8, top_z + k * 0.032, 0.03, 0.2, 0.27, covers[(k * 3) % len(covers)], page_edge, "case", rot=rng.uniform(-0.08, 0.08), lying=True)
 
@@ -662,7 +669,7 @@ def build():
     place("potted_plant_02", (1.15, 0.9, top_z), "case", height=0.36, rot=2.0)
 
     # Lierre suspendu au-dessus du bureau (coin haut gauche, comme une plante posée sur l'étagère).
-    ivy("desk_ivy", (-1.25, 0.82, 0.99 + 0.12), 7, 0.6, leaf, "case", spread=0.5, droop=1.0)
+    ivy("desk_ivy", (-1.25, 0.82, 0.99 + 0.12), 7, 0.6, leaf, "ivy", spread=0.5, droop=1.0)
 
     # Le livre factice : sert seulement aux aperçus (il n'est ni cuit ni exporté).
     if MODE == "preview":
@@ -715,7 +722,7 @@ def place_decor(what, x0, x1, z, C, env):
     if what == "plant":
         lathe(f"pot_{x0:.2f}", [(0.0, 0.0), (0.05, 0.0), (0.06, 0.1), (0.055, 0.1), (0.0, 0.09)], mats["pot"], g, at=(cx, y_mid, z))
         lathe(f"soil_{x0:.2f}", [(0.0, 0.088), (0.054, 0.088)], mats["soil"], g, at=(cx, y_mid, z))
-        ivy(f"ivy_{x0:.2f}", (cx, y_mid - 0.02, z + 0.1), 6, 0.35, mats["leaf"], g, spread=0.8, droop=0.6)
+        ivy(f"ivy_{x0:.2f}", (cx, y_mid - 0.02, z + 0.1), 6, 0.35, mats["leaf"], "ivy", spread=0.8, droop=0.6)
     elif what.startswith("frame"):
         w = min(0.24, x1 - x0)
         h = 0.2
@@ -872,4 +879,4 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import bake   # art/bake.py
         only = next((a.split("=", 1)[1].split(",") for a in ARGS if a.startswith("--only=")), None)
-        bake.run(OUT, BAKE_SIZE, NIGHT_DIV, lights, cycles, QUICK, only, MASKED)
+        bake.run(OUT, BAKE_SIZE, NIGHT_DIV, lights, cycles, QUICK, only, MASKED, DOUBLE, MARGINS)

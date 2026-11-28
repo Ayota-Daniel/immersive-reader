@@ -22,6 +22,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 fast_image_resize = "6"
 flate2 = "1"
 walkdir = "2"
+# Archives RAR (CBR) : la bibliothèque officielle de RARLAB, compilée avec l’application (lecture seule).
+unrar = "0.5"
 
 [dev-dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }

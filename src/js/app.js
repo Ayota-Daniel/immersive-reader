@@ -56,7 +56,7 @@ window.Reader.start = function () {
     sort: 'recent', libTab: 'all', libMode: 'covers', folder: null, lastKey: null,   // tri, onglet et vue de la bibliothèque, dossier suivi, dernier livre lu
   };
   const prefs = Object.assign({}, DEFAULTS, store.get('prefs', {}));
-  const savePrefs = () => store.set('prefs', prefs);
+  const savePrefs = () => { store.set('prefs', prefs); syncLibMode(); };
 
   /* ---------- Textes : t('clé', { n: 3 }) renvoie le texte dans la langue choisie ---------- */
   function t(key, vars) {
@@ -71,6 +71,14 @@ window.Reader.start = function () {
     document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = t(n.dataset.t); });
     document.querySelectorAll('[data-t-title]').forEach((n) => { n.title = t(n.dataset.tTitle); n.setAttribute('aria-label', n.title); });
     document.querySelectorAll('[data-t-ph]').forEach((n) => { n.placeholder = t(n.dataset.tPh); });
+    syncLibMode();
+  }
+  /** Le bouton de la barre du haut montre la vue choisie pour la bibliothèque (pièce ou couvertures). */
+  function syncLibMode() {
+    const mode = prefs.libMode === 'room' ? 'room' : 'covers';
+    body.dataset.libmode = mode;
+    const b = document.getElementById('libView');
+    if (b) { b.title = t('top.view.' + mode); b.setAttribute('aria-label', b.title); }
   }
   /** Petit message en bas de l'écran, qui disparaît tout seul. */
   function toast(msg, ms) {
@@ -249,7 +257,7 @@ window.Reader.start = function () {
   /* ---------- Bibliothèque ---------- */
   let shelf = [];              // toutes les fiches de livres
   const keyOf = (name, size) => name + '|' + size;
-  const titleOf = (name) => name.replace(/\.(pdf|cbz|zip)$/i, '');
+  const titleOf = (name) => name.replace(/\.(pdf|cbz|zip|cbr|rar)$/i, '');
 
   /** Chemin du fichier d'un livre de la bibliothèque, s'il est toujours là. ask = vrai : prévenir s'il manque. */
   async function inputFor(rec, ask) {
@@ -263,7 +271,7 @@ window.Reader.start = function () {
     let added = 0;
     const out = [];
     for (const it of items) {
-      if (!/\.(pdf|cbz|zip)$/i.test(it.name)) continue;
+      if (!/\.(pdf|cbz|zip|cbr|rar)$/i.test(it.name)) continue;
       const key = keyOf(it.name, it.size);
       let rec = shelf.find((r) => r.key === key);
       if (!rec) {
@@ -349,13 +357,14 @@ window.Reader.start = function () {
     if (!m.series && colon > 0 && title.length > 40) { sub = title.slice(colon + 2); title = title.slice(0, colon); }
     const vol = m.number || (m.series || m.title ? '' : s.vol);
     const bits = [vol ? t('detail.vol', { n: vol }) : '', m.series && m.title ? m.title : sub, m.writer, m.year ? String(m.year) : ''].filter(Boolean);
-    const kind = /\.pdf$/i.test(rec.name || '') ? 'PDF' : 'CBZ';
+    const kind = /\.pdf$/i.test(rec.name || '') ? 'PDF' : /\.(cbr|rar)$/i.test(rec.name || '') ? 'CBR' : 'CBZ';
     const tags = m.genres && m.genres.length ? m.genres : [kind, rec.pages ? t('lib.pages', { n: rec.pages }) : ''].filter(Boolean);
     return { title, vol, caption: vol ? title + ' · ' + vol : title, sub: bits.join(' · '), tags, summary: m.summary || '' };
   }
   const searchText = (rec) => { const m = rec.meta || {}; return [rec.title, rec.name, m.series, m.title, m.writer, (m.genres || []).join(' ')].join(' ').toLowerCase(); };
 
   let selKey = null;   // livre dont la fiche est affichée à droite
+  const narrow = window.matchMedia('(max-width: 980px)');   // fiche en volet glissant (voir style.css)
   /** Remplit une couverture de la grille. */
   function paintCard(li, rec) {
     const d = describe(rec);
@@ -487,7 +496,8 @@ window.Reader.start = function () {
       const prog = el('span', 'prog');
       prog.append(el('i'));
       open.append(el('span', 'cover'), el('span', 'cap'), prog);
-      open.addEventListener('click', () => select(rec.key));
+      open.addEventListener('click', () => { select(rec.key); if (narrow.matches) $('library').classList.add('sheet'); });
+      open.addEventListener('focus', () => { if (selKey !== rec.key) select(rec.key); });
       open.addEventListener('dblclick', () => openRecord(rec));
       li.append(open);
       paintCard(li, rec);
@@ -507,7 +517,7 @@ window.Reader.start = function () {
   async function forget(rec) {
     shelf = shelf.filter((r) => r !== rec);
     await db.del(rec.key);
-    if (selKey === rec.key) selKey = null;
+    if (selKey === rec.key) { selKey = null; $('library').classList.remove('sheet'); }
     renderGrid();
     syncRoom();
   }
@@ -545,7 +555,7 @@ window.Reader.start = function () {
   async function takePaths(paths) {
     const items = (await Promise.all(paths.map((p) => native.stat(p).catch(() => null)))).filter(Boolean);
     if (!items.length) {
-      if (paths.length === 1) toast(t(/\.cbr$/i.test(paths[0]) ? 'err.cbr' : 'err.unsupported'));
+      if (paths.length === 1) toast(t('err.unsupported'));
       return;
     }
     const recs = await addBooks(items, items.length === 1);
@@ -576,7 +586,21 @@ window.Reader.start = function () {
     try { await scanLinkedFolder(false); } finally { body.classList.remove('busy'); }
   }
 
-  function openLibrary() { closeSettings(); body.classList.add('lib-open'); $('library').setAttribute('aria-hidden', 'false'); renderGrid(); setTimeout(() => { const b = $('grid').querySelector('li.sel .open'); if (b) b.focus({ preventScroll: true }); }, 50); }
+  /** Fondu de la Collection, image par image (voir style.css, #library : pas de transition CSS). */
+  function fadeLibrary(show) {
+    const el = $('library');
+    cancelAnimationFrame(fadeLibrary.raf);
+    const from = parseFloat(getComputedStyle(el).opacity) || 0, to = show ? 1 : 0, t0 = performance.now();
+    if (show) el.style.visibility = 'visible';
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / 450);
+      el.style.opacity = String(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) fadeLibrary.raf = requestAnimationFrame(step);
+      else if (!show) el.style.visibility = 'hidden';
+    };
+    fadeLibrary.raf = requestAnimationFrame(step);
+  }
+  function openLibrary() { closeSettings(); body.classList.add('lib-open'); fadeLibrary(true); $('library').setAttribute('aria-hidden', 'false'); renderGrid(); setTimeout(() => { const b = $('grid').querySelector('li.sel .open'); if (b) b.focus({ preventScroll: true }); }, 50); }
   /** La bibliothèque « pièce » : l'étagère en 3D (room.js). Tant qu'elle n'est pas chargée, on reste sur les couvertures. */
   function showRoom() {
     if (!F.room || !F.room.ready) return;
@@ -589,7 +613,12 @@ window.Reader.start = function () {
     if (prefs.libMode === 'room' && enterShelf()) return;
     openLibrary();
   }
-  function closeLibrary() { body.classList.remove('lib-open'); $('library').setAttribute('aria-hidden', 'true'); }
+  function closeLibrary() {
+    $('library').classList.remove('sheet');
+    if (body.classList.contains('lib-open')) fadeLibrary(false);
+    body.classList.remove('lib-open');
+    $('library').setAttribute('aria-hidden', 'true');
+  }
 
   /* ---------- Réglages ----------
      Le panneau n'est pas écrit à la main en HTML : il est généré à partir de SCHEMA.
@@ -842,6 +871,7 @@ window.Reader.start = function () {
     }
     if (k === 'Escape') {
       if (body.classList.contains('set-open')) closeSettings();
+      else if ($('library').classList.contains('sheet')) $('library').classList.remove('sheet');
       else if (body.classList.contains('lib-open')) closeLibrary();
       else if (body.dataset.view === 'reading') { if (book.zoom > 1.05) book.resetZoom(); else book.close(); }
       else return;
@@ -888,6 +918,14 @@ window.Reader.start = function () {
   }));
   $('shelfCard').querySelector('.go').addEventListener('click', () => { const b = F.room.selected; if (b) { const rec = b.rec; leaveShelf(); openRecord(rec); } });
   $('closeLib').addEventListener('click', closeLibrary);
+  document.querySelector('#detail .d-close').addEventListener('click', () => $('library').classList.remove('sheet'));
+  // Clic à côté de la fiche (sur le voile, qui appartient à #library) : elle se referme.
+  $('library').addEventListener('click', (e) => { if (e.target === $('library')) $('library').classList.remove('sheet'); });
+  $('libView').addEventListener('click', () => {
+    prefs.libMode = prefs.libMode === 'room' ? 'covers' : 'room';
+    savePrefs();
+    toast(t('view.' + prefs.libMode), 2400);
+  });
   $('addFiles').addEventListener('click', pickFiles);
   $('addFolder').addEventListener('click', pickFolder);
   $('rescan').addEventListener('click', () => scanLinkedFolder(false));
@@ -963,6 +1001,7 @@ window.Reader.start = function () {
   }
 
   (async () => {
+    await F.ready().catch((e) => console.warn('page server', e));
     shelf = (await db.all()) || [];
     renderGrid();
     makeCovers();
@@ -983,7 +1022,7 @@ window.Reader.start = function () {
     scanLinkedFolder(true);
     if (smoke && smoke.idle) { await new Promise((r) => setTimeout(r, smoke.idle * 1000)); return invoke('smoke_report', { report: { idle: smoke.idle, state: book.state } }); }
     if (smoke && smoke.library) return runLibrarySmoke(smoke.library);
-    if (smoke) return runSmoke(!!pending);
+    if (smoke && !smoke.script) return runSmoke(!!pending);
     const q = new URLSearchParams(location.search);
     if (q.has('sample')) return openSample();
     // Le dernier livre lu attend sur le bureau, fermé, à la page où on l'a laissé.
@@ -995,7 +1034,29 @@ window.Reader.start = function () {
         if (path && !current && !handed) await placeBook(await F.openPath(path), last, false);
       } catch (_) { /* le bureau reste simplement vide */ }
     }
+    if (smoke && smoke.script) runScript(smoke.script);
   })();
+
+  /* ---------- Scénario de développement (IMMERSIVE_SMOKE_SCRIPT=<fichier.js>) ----------
+     Le fichier est le corps d'une fonction asynchrone qui reçoit ctx (ci-dessous) ; ce qu'il range
+     dans ctx.report est écrit dans <dossier>/result.json, avec les erreurs de la page. */
+  async function runScript(code) {
+    const errors = [];
+    const origError = console.error;
+    console.error = (...a) => { errors.push(a.map(String).join(' ')); origError.apply(console, a); };
+    window.addEventListener('error', (e) => errors.push(String(e.message)));
+    window.addEventListener('unhandledrejection', (e) => errors.push('unhandled: ' + String(e.reason)));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (fn, ms) => { const t0 = performance.now(); while (!fn() && performance.now() - t0 < ms) await wait(50); return fn(); };
+    const ctx = {
+      F, book, prefs, $, body, errors, report: { errors }, wait, until, invoke, t,
+      shot: async (name) => { await wait(250); await invoke('smoke_shot', { name }).catch((e) => errors.push('shot ' + e)); },
+      get shelf() { return shelf; }, get current() { return current; },
+      openLibrary, closeLibrary, select, renderGrid, openRecord, enterShelf, leaveShelf, inShelf, setSetting, showRoom, takePaths, openShelfOrCovers,
+    };
+    try { await new Function('ctx', 'return (async () => {\n' + code + '\n})()')(ctx); } catch (err) { errors.push(String((err && err.stack) || err)); }
+    await invoke('smoke_report', { report: ctx.report });
+  }
 
   /* ---------- Auto-test de la bibliothèque et de la pièce (IMMERSIVE_SMOKE_LIBRARY=<dossier de livres>) ----------
      Parcourt le dossier, fabrique les couvertures, puis passe par toutes les vues en prenant une

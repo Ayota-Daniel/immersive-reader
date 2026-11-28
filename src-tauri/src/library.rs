@@ -3,7 +3,7 @@
 //! Avant : IndexedDB dans le navigateur, avec chaque couverture stockée en data-URL (~30 Ko de texte
 //! base64 par livre, relue en entier à chaque affichage). Maintenant : un fichier `library.json`
 //! tenu en mémoire par Rust et réécrit en arrière-plan (au plus une fois toutes les 400 ms), et des
-//! couvertures JPEG sur le disque, chargées à la demande par l'interface (`reader://localhost/cover/…`).
+//! couvertures JPEG sur le disque, chargées à la demande par l'interface, par le serveur local (`<base>/cover/…`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -169,10 +169,10 @@ pub struct Found {
 
 pub fn is_book_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n.ends_with(".pdf") || n.ends_with(".cbz") || n.ends_with(".zip")
+    [".pdf", ".cbz", ".zip", ".cbr", ".rar"].iter().any(|e| n.ends_with(e))
 }
 
-/// Tous les PDF/CBZ d'un dossier et de ses sous-dossiers (5 niveaux, 5000 fichiers au plus).
+/// Tous les PDF/CBZ/CBR d’un dossier et de ses sous-dossiers (5 niveaux, 5000 fichiers au plus).
 pub fn scan_folder(dir: &Path) -> Vec<Found> {
     let mut out = Vec::new();
     let walker = walkdir::WalkDir::new(dir).max_depth(6).follow_links(false).into_iter().filter_entry(|e| {
@@ -188,7 +188,7 @@ pub fn scan_folder(dir: &Path) -> Vec<Found> {
         }
         let name = e.file_name().to_string_lossy().into_owned();
         let lower = name.to_ascii_lowercase();
-        if !(lower.ends_with(".pdf") || lower.ends_with(".cbz")) {
+        if ![".pdf", ".cbz", ".cbr"].iter().any(|e| lower.ends_with(e)) {
             continue;
         }
         // fs::metadata suit les liens symboliques : un livre « lien » vers un autre disque est accepté
