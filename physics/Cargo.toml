@@ -1,0 +1,9 @@
+[package]
+name = "folio-physics"
+version = "2.0.0"
+edition = "2021"
+description = "Simulation du papier de Folio (Verlet + contraintes), compilée en WebAssembly"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"

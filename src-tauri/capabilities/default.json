@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Ce dont la page a besoin : événements (glisser-déposer, livre transmis par le système).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

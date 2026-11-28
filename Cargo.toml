@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "physics"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# Les dépendances (décodage d'images, compression) restent rapides même en mode debug.
+[profile.dev.package."*"]
+opt-level = 3

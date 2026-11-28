@@ -1,0 +1,28 @@
+[package]
+name = "folio"
+version = "2.0.0"
+description = "Folio — lecteur de PDF et de CBZ qui se manipule comme un vrai livre (Tauri + Rust)"
+edition = "2021"
+default-run = "folio"
+
+[lib]
+name = "folio_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+fast_image_resize = "6"
+flate2 = "1"
+walkdir = "2"
+
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tempfile = "3"
