@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Folio",
+  "productName": "Immersive Reader",
   "version": "2.0.0",
-  "identifier": "app.folio.reader",
+  "identifier": "app.immersive.reader",
   "build": {
     "frontendDist": "../src",
     "beforeBuildCommand": "npm run build:wasm",

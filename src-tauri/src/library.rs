@@ -3,7 +3,7 @@
 //! Avant : IndexedDB dans le navigateur, avec chaque couverture stockée en data-URL (~30 Ko de texte
 //! base64 par livre, relue en entier à chaque affichage). Maintenant : un fichier `library.json`
 //! tenu en mémoire par Rust et réécrit en arrière-plan (au plus une fois toutes les 400 ms), et des
-//! couvertures JPEG sur le disque, chargées à la demande par l'interface (`folio://localhost/cover/…`).
+//! couvertures JPEG sur le disque, chargées à la demande par l'interface (`reader://localhost/cover/…`).
 
 use std::collections::HashMap;
 use std::fs;

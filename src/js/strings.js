@@ -1,5 +1,5 @@
 /* ============================================================================================
-   Folio — strings.js : TOUS LES TEXTES DE L'INTERFACE (français et anglais)
+   Immersive Reader — strings.js : TOUS LES TEXTES DE L'INTERFACE (français et anglais)
    ============================================================================================
    Chaque texte a une clé (ex. 'lib.title'). Dans le HTML, un élément porte data-t="lib.title"
    et app.js y place le texte dans la langue choisie. Les {n}, {a}, {b}… sont remplacés par des
@@ -9,7 +9,7 @@
    ============================================================================================ */
 (function () {
   'use strict';
-  const F = (window.Folio = window.Folio || {});
+  const F = (window.Reader = window.Reader || {});
 
   F.STR = {
     fr: {
@@ -115,7 +115,7 @@
       'err.cbr': 'Les archives CBR (RAR) ne sont pas prises en charge — convertissez-les en CBZ.',
       'err.unsupported': 'Seuls les fichiers PDF et CBZ peuvent être ouverts.',
       'err.generic': 'Ce fichier n’a pas pu être ouvert.',
-      'err.no3d': 'Folio n’a pas pu démarrer sa vue 3D sur cet ordinateur. Mettre à jour le pilote graphique, ou activer l’accélération matérielle du navigateur, règle en général le problème.',
+      'err.no3d': 'Immersive Reader n’a pas pu démarrer sa vue 3D sur cet ordinateur. Mettre à jour le pilote graphique, ou activer l’accélération matérielle du navigateur, règle en général le problème.',
     },
     en: {
       'home.kicker': 'Your reading space',
@@ -220,7 +220,7 @@
       'err.cbr': 'CBR (RAR) archives are not supported — convert them to CBZ first.',
       'err.unsupported': 'Only PDF and CBZ files can be opened.',
       'err.generic': 'That file could not be opened.',
-      'err.no3d': 'Folio could not start its 3D view on this computer. Updating the graphics driver, or turning on hardware acceleration in the browser, usually fixes it.',
+      'err.no3d': 'Immersive Reader could not start its 3D view on this computer. Updating the graphics driver, or turning on hardware acceleration in the browser, usually fixes it.',
     },
   };
 })();

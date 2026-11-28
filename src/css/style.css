@@ -1,5 +1,5 @@
 /* ============================================================================================
-   Folio — style.css : L'APPARENCE DE L'INTERFACE
+   Immersive Reader — style.css : L'APPARENCE DE L'INTERFACE
    ============================================================================================
    Les couleurs sont des variables (--ink, --panel, --accent…) redéfinies selon le thème :
    body[data-theme="day"] (papier clair) ou body[data-theme="night"] (bois sombre).

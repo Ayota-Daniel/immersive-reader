@@ -1,5 +1,5 @@
 /* ============================================================================================
-   Folio — book3d.js : LE LIVRE EN 3D
+   Immersive Reader — book3d.js : LE LIVRE EN 3D
    ============================================================================================
 
    C'est le cœur de l'application. Ce fichier construit et anime, avec three.js :
@@ -37,7 +37,7 @@
    ============================================================================================ */
 (function () {
   'use strict';
-  const F = (window.Folio = window.Folio || {});
+  const F = (window.Reader = window.Reader || {});
   const T = window.THREE;
 
   /* ----- Dimensions et finesse des maillages ----- */

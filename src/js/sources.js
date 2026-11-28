@@ -1,5 +1,5 @@
 /* ============================================================================================
-   Folio — sources.js : LES LIVRES (PDF et CBZ par Rust, et le livre d'exemple)
+   Immersive Reader — sources.js : LES LIVRES (PDF et CBZ par Rust, et le livre d'exemple)
    ============================================================================================
 
    Toutes les sources ont la même forme, ce qui permet au reste de l'application d'ignorer le
@@ -20,14 +20,14 @@
    ============================================================================================ */
 (function () {
   'use strict';
-  const F = (window.Folio = window.Folio || {});
+  const F = (window.Reader = window.Reader || {});
   const TAURI = window.__TAURI__ || null;
   const invoke = TAURI ? TAURI.core.invoke : () => Promise.reject(new Error('no-native'));
   F.invoke = invoke;
   F.TAURI = TAURI;
-  // Adresses servies par Rust (protocole folio://, dont la forme diffère sous Windows).
-  F.FOLIO_BASE = /Windows/.test(navigator.userAgent) ? 'http://folio.localhost/' : 'folio://localhost/';
-  F.COVER_BASE = F.FOLIO_BASE + 'cover/';
+  // Adresses servies par Rust (protocole reader://, dont la forme diffère sous Windows).
+  F.APP_BASE = /Windows/.test(navigator.userAgent) ? 'http://reader.localhost/' : 'reader://localhost/';
+  F.COVER_BASE = F.APP_BASE + 'cover/';
 
   /** Source PDF ou CBZ ouverte par Rust. */
   class NativeSource {
@@ -178,8 +178,8 @@
           ctx.font = `${17 * u}px ${serif}`;
           ctx.fillText(tx.edition, w / 2, 880 * u);
         } else {
-          ctx.font = `italic ${30 * u}px ${serif}`;
-          ctx.fillText('Folio', w / 2, 520 * u);
+          ctx.font = `italic ${26 * u}px ${serif}`;
+          ctx.fillText('Immersive Reader', w / 2, 520 * u);
         }
         return c;
       }

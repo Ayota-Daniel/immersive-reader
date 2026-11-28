@@ -1,5 +1,5 @@
 /* ============================================================================================
-   Folio — app.js : L'APPLICATION AUTOUR DU LIVRE
+   Immersive Reader — app.js : L'APPLICATION AUTOUR DU LIVRE
    ============================================================================================
 
    book3d.js s'occupe du livre en 3D ; ce fichier s'occupe de tout le reste :
@@ -20,9 +20,9 @@
    disque, au lieu d'IndexedDB et de couvertures en data-URL). Les fichiers déposés sur la fenêtre
    arrivent par Tauri avec leur vrai chemin : un livre déposé peut donc être rouvert plus tard.
    ============================================================================================ */
-window.Folio.start = function () {
+window.Reader.start = function () {
   'use strict';
-  const F = window.Folio;
+  const F = window.Reader;
   const $ = (id) => document.getElementById(id);
   const body = document.body;
   const stage = $('stage');
@@ -42,8 +42,8 @@ window.Folio.start = function () {
 
   /* ---------- Préférences (gardées sur cet ordinateur uniquement, dans localStorage) ---------- */
   const store = {
-    get(k, d) { try { const v = localStorage.getItem('folio:' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
-    set(k, v) { try { localStorage.setItem('folio:' + k, JSON.stringify(v)); } catch (_) { /* navigation privée : on ignore */ } },
+    get(k, d) { try { const v = localStorage.getItem('reader:' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('reader:' + k, JSON.stringify(v)); } catch (_) { /* navigation privée : on ignore */ } },
   };
   // Valeurs d'origine de chaque réglage (le bouton « Rétablir » y revient).
   const DEFAULTS = {
@@ -782,7 +782,7 @@ window.Folio.start = function () {
     }
   })();
 
-  /* ---------- Auto-test de la bibliothèque (FOLIO_SMOKE_LIBRARY=<dossier de livres>) ---------- */
+  /* ---------- Auto-test de la bibliothèque (IMMERSIVE_SMOKE_LIBRARY=<dossier de livres>) ---------- */
   async function runLibrarySmoke(dir) {
     const errors = [];
     window.addEventListener('error', (e) => errors.push(String(e.message)));
@@ -827,7 +827,7 @@ window.Folio.start = function () {
     await invoke('smoke_report', { report });
   }
 
-  /* ---------- Auto-test (FOLIO_SMOKE=<dossier>) ----------
+  /* ---------- Auto-test (IMMERSIVE_SMOKE=<dossier>) ----------
      Ouvre le livre passé en ligne de commande (sinon le livre d'exemple), tourne des pages, saute au
      milieu, revient, et mesure la fluidité. Le rapport est écrit par Rust dans <dossier>/result.json. */
   async function runSmoke(hasBook) {

@@ -1,11 +1,11 @@
 {
-  "name": "folio-reader",
-  "productName": "Folio",
+  "name": "immersive-reader",
+  "productName": "Immersive Reader",
   "version": "2.0.0",
   "private": true,
   "description": "Lecteur de PDF et de CBZ qui se manipule comme un vrai livre — Tauri + Rust.",
   "scripts": {
-    "build:wasm": "RUSTFLAGS='-C target-feature=+simd128' cargo build -p folio-physics --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/folio_physics.wasm src/wasm/physics.wasm",
+    "build:wasm": "RUSTFLAGS='-C target-feature=+simd128' cargo build -p immersive-physics --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/immersive_physics.wasm src/wasm/physics.wasm",
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "cargo test --workspace --release",

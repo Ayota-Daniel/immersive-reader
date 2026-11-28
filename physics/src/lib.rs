@@ -1,4 +1,4 @@
-//! Folio — la physique du papier (« Verlet + contraintes », ou *position based dynamics*).
+//! Immersive Reader — la physique du papier (« Verlet + contraintes », ou *position based dynamics*).
 //!
 //! C'est la même simulation que dans la version JavaScript d'origine (`book3d.js`, classe `Sheet`),
 //! réécrite en Rust et compilée en WebAssembly :

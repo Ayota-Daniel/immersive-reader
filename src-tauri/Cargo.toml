@@ -1,12 +1,12 @@
 [package]
-name = "folio"
+name = "immersive-reader"
 version = "2.0.0"
-description = "Folio — lecteur de PDF et de CBZ qui se manipule comme un vrai livre (Tauri + Rust)"
+description = "Immersive Reader — lecteur de PDF et de CBZ qui se manipule comme un vrai livre (Tauri + Rust)"
 edition = "2021"
-default-run = "folio"
+default-run = "immersive-reader"
 
 [lib]
-name = "folio_lib"
+name = "immersive_reader_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]

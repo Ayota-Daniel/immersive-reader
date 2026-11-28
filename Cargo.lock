@@ -1102,28 +1102,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "folio"
-version = "2.0.0"
-dependencies = [
- "fast_image_resize",
- "flate2",
- "image",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
- "tempfile",
- "walkdir",
- "zip",
-]
-
-[[package]]
-name = "folio-physics"
-version = "2.0.0"
-
-[[package]]
 name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1851,6 +1829,28 @@ checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
 dependencies = [
  "byteorder-lite",
  "quick-error",
+]
+
+[[package]]
+name = "immersive-physics"
+version = "2.0.0"
+
+[[package]]
+name = "immersive-reader"
+version = "2.0.0"
+dependencies = [
+ "fast_image_resize",
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "walkdir",
+ "zip",
 ]
 
 [[package]]

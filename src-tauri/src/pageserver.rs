@@ -1,6 +1,6 @@
 //! Petit serveur HTTP local qui livre les pages à la vue 3D.
 //!
-//! Pourquoi pas l'IPC de Tauri ou un protocole `folio://` ? Sous Linux, WebKitGTK lit la réponse de
+//! Pourquoi pas l'IPC de Tauri ou un protocole `reader://` ? Sous Linux, WebKitGTK lit la réponse de
 //! ces protocoles par petits morceaux sur le fil principal du processus de l'application : pour les
 //! ~8 Mo de pixels d'une page, cela coûtait ~250 ms et bloquait l'affichage (images de 130 ms).
 //! Une requête HTTP est reçue par le processus réseau de WebKit, par gros blocs, sans passer par ce fil.
@@ -139,7 +139,7 @@ fn serve(rest: &str, books: &Books) -> (u16, &'static str, Vec<u8>) {
     let Some(book) = book else { return (410, "text/plain", b"closed".to_vec()) };
     let t0 = std::time::Instant::now();
     let out = book.render_texture(index, w, h);
-    if std::env::var_os("FOLIO_TRACE").is_some() {
+    if std::env::var_os("IMMERSIVE_TRACE").is_some() {
         eprintln!("page {index} {w}x{h} rendered in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
     }
     match out {

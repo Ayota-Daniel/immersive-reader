@@ -1,4 +1,4 @@
-# Folio 2 — Tauri + Rust
+# Immersive Reader — Tauri + Rust
 
 **Un lecteur de PDF et de CBZ qui se manipule comme un vrai livre** — réécrit avec Tauri et Rust.
 
@@ -32,7 +32,7 @@ Lancer en développement :
 npm run dev
 ```
 
-Construire l'exécutable optimisé (`target/release/folio`) :
+Construire l'exécutable optimisé (`target/release/immersive-reader`) :
 
 ```bash
 npx tauri build --no-bundle
@@ -44,7 +44,7 @@ Construire les paquets (.deb, .rpm, AppImage) :
 npm run build
 ```
 
-Ouvrir directement un livre : `folio /chemin/tome.cbz`. Si Folio tourne déjà, le livre s'ouvre dans
+Ouvrir directement un livre : `immersive-reader /chemin/tome.cbz`. Si Immersive Reader tourne déjà, le livre s'ouvre dans
 la fenêtre existante.
 
 ---
@@ -79,7 +79,7 @@ reader/
     └── make-test-library.py  Fabrique une bibliothèque de test (séries de CBZ)
 ```
 
-Les données (bibliothèque, couvertures) sont dans `~/.local/share/app.folio.reader/`. Les réglages
+Les données (bibliothèque, couvertures) sont dans `~/.local/share/app.immersive.reader/`. Les réglages
 restent dans le stockage de la page, comme avant.
 
 ---
@@ -105,7 +105,7 @@ Deux points d'architecture méritent une explication :
   sur le fil principal de l'application : une page de 8 Mo prenait ~250 ms et bloquait l'affichage
   (images de 136 ms). Le serveur n'écoute que sur `127.0.0.1`, sur un port aléatoire, et n'accepte que
   les adresses qui commencent par un jeton aléatoire de 128 bits connu de la seule page.
-- **NVIDIA + Wayland** : WebKitGTK s'arrête sur « Error 71 (Protocol error) » avec ce pilote. Folio
+- **NVIDIA + Wayland** : WebKitGTK s'arrête sur « Error 71 (Protocol error) » avec ce pilote. Immersive Reader
   positionne lui-même `__NV_DISABLE_EXPLICIT_SYNC=1` au démarrage (sans effet sur les autres GPU), ce
   qui garde le rendu matériel sans copie. En dernier recours, `WEBKIT_DISABLE_DMABUF_RENDERER=1`
   fonctionne partout mais consomme environ deux fois plus de CPU.
@@ -151,32 +151,32 @@ npm test
 Essai chronométré sur vos propres livres :
 
 ```bash
-FOLIO_TEST_BOOKS="/chemin/tome.cbz:/chemin/doc.pdf" cargo test --release -p folio --test real_books -- --nocapture
+IMMERSIVE_TEST_BOOKS="/chemin/tome.cbz:/chemin/doc.pdf" cargo test --release -p immersive-reader --test real_books -- --nocapture
 ```
 
-**Auto-test de l'application** : avec `FOLIO_SMOKE=<dossier>`, Folio utilise un profil séparé (votre
+**Auto-test de l'application** : avec `IMMERSIVE_SMOKE=<dossier>`, Immersive Reader utilise un profil séparé (votre
 bibliothèque n'est pas touchée), joue le scénario décrit plus haut, écrit `<dossier>/result.json`
 (images par seconde, saccades, temps de chargement des pages, zoom, page tirée, nuit, erreurs) et quitte.
 
 ```bash
-FOLIO_SMOKE=/tmp/folio-test ./target/release/folio /chemin/tome.cbz
+IMMERSIVE_SMOKE=/tmp/reader-test ./target/release/immersive-reader /chemin/tome.cbz
 ```
 
 Avec mesure de la mémoire, du CPU et des captures d'écran (Hyprland, `grim`) :
 
 ```bash
-FOLIO_SMOKE=/tmp/folio-test python3 -I scripts/measure.py --out /tmp/folio-test --shots 4,9 -- ./target/release/folio /chemin/tome.cbz
+IMMERSIVE_SMOKE=/tmp/reader-test python3 -I scripts/measure.py --out /tmp/reader-test --shots 4,9 -- ./target/release/immersive-reader /chemin/tome.cbz
 ```
 
-Autres modes : `FOLIO_SMOKE_IDLE=12` (rester immobile, pour mesurer le repos) et
-`FOLIO_SMOKE_LIBRARY=<dossier>` (parcours du dossier, couvertures, vues couvertures et étagère,
+Autres modes : `IMMERSIVE_SMOKE_IDLE=12` (rester immobile, pour mesurer le repos) et
+`IMMERSIVE_SMOKE_LIBRARY=<dossier>` (parcours du dossier, couvertures, vues couvertures et étagère,
 ouverture depuis la bibliothèque, enregistrement de la progression). Une bibliothèque de test :
 
 ```bash
 python3 -I scripts/make-test-library.py /tmp/biblio-test
 ```
 
-`FOLIO_TRACE=1` affiche le temps de rendu de chaque page.
+`IMMERSIVE_TRACE=1` affiche le temps de rendu de chaque page.
 
 ---
 

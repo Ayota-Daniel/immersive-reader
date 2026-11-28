@@ -1,10 +1,10 @@
-//! Folio — l'application de bureau (Tauri). Remplace l'ancien processus principal Electron.
+//! Immersive Reader — l'application de bureau (Tauri). Remplace l'ancien processus principal Electron.
 //!
 //! La page (dossier `src/`) ne touche jamais au disque : elle appelle les quelques commandes
 //! ci-dessous. Elles ouvrent les livres, rendent les pages (en parallèle, hors du fil de
 //! l'interface), tiennent la bibliothèque et ouvrent les fenêtres natives.
 //!
-//! Auto-test : `FOLIO_SMOKE=<dossier> folio [livre]` ouvre un livre, tourne des pages, mesure la
+//! Auto-test : `IMMERSIVE_SMOKE=<dossier> immersive-reader [livre]` ouvre un livre, tourne des pages, mesure la
 //! fluidité, écrit `<dossier>/result.json` et quitte. Le profil (bibliothèque, réglages) est alors
 //! séparé : la vraie bibliothèque n'est jamais touchée.
 
@@ -56,8 +56,8 @@ fn close_book(state: State<'_, AppState>, id: u32) {
     state.books.lock().unwrap().remove(&id);
 }
 
-/* ----- Protocole folio:// : les couvertures de la bibliothèque (petits JPEG) -----
-     folio://localhost/cover/<fichier>.jpg
+/* ----- Protocole reader:// : les couvertures de la bibliothèque (petits JPEG) -----
+     reader://localhost/cover/<fichier>.jpg
    Les pages, elles, passent par le serveur local (pageserver.rs) : voir pourquoi en tête de ce fichier. */
 
 /// Adresse de base des pages, pour la vue 3D.
@@ -76,7 +76,7 @@ fn respond(status: u16, ctype: &str, body: Vec<u8>) -> tauri::http::Response<Vec
         .unwrap()
 }
 
-fn serve_folio(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
+fn serve_reader(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
     let state = app.state::<AppState>();
     let path = uri.path();
     if let Some(name) = path.strip_prefix("/cover/") {
@@ -186,13 +186,13 @@ fn take_pending(state: State<'_, AppState>) -> Option<String> {
 /* ----- Auto-test ----- */
 
 /// Mode auto-test : None, ou { idle, library }.
-///   FOLIO_SMOKE_IDLE=<s>        rester immobile (mesure de la consommation au repos) ;
-///   FOLIO_SMOKE_LIBRARY=<dossier> tester la bibliothèque (parcours du dossier, couvertures, vues, ouverture).
+///   IMMERSIVE_SMOKE_IDLE=<s>        rester immobile (mesure de la consommation au repos) ;
+///   IMMERSIVE_SMOKE_LIBRARY=<dossier> tester la bibliothèque (parcours du dossier, couvertures, vues, ouverture).
 #[tauri::command]
 fn smoke_config(state: State<'_, AppState>) -> Option<serde_json::Value> {
     state.smoke.as_ref()?;
-    let idle: f64 = std::env::var("FOLIO_SMOKE_IDLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let library = std::env::var("FOLIO_SMOKE_LIBRARY").ok();
+    let idle: f64 = std::env::var("IMMERSIVE_SMOKE_IDLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let library = std::env::var("IMMERSIVE_SMOKE_LIBRARY").ok();
     Some(serde_json::json!({ "idle": idle, "library": library }))
 }
 
@@ -214,14 +214,29 @@ fn book_from_args(args: &[String], cwd: &Path) -> Option<String> {
     })
 }
 
+/// L'application s'appelait « Folio » : sa bibliothèque (fiches et couvertures) est reprise une fois.
+fn migrate_from_folio(data: &Path) {
+    let Some(old) = data.parent().map(|p| p.join("app.folio.reader")) else { return };
+    if data.join("library.json").exists() || !old.join("library.json").is_file() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(data.join("covers"));
+    if let Ok(dir) = std::fs::read_dir(old.join("covers")) {
+        for e in dir.flatten() {
+            let _ = std::fs::copy(e.path(), data.join("covers").join(e.file_name()));
+        }
+    }
+    let _ = std::fs::copy(old.join("library.json"), data.join("library.json"));
+}
+
 pub fn run() {
-    let smoke = std::env::var_os("FOLIO_SMOKE").map(PathBuf::from);
+    let smoke = std::env::var_os("IMMERSIVE_SMOKE").map(PathBuf::from);
     let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::current_dir().unwrap_or_default();
     let pending = book_from_args(&args, &cwd);
 
     tauri::Builder::default()
-        // Une seule instance : rouvrir un livre alors que Folio tourne l'ouvre dans la fenêtre existante.
+        // Une seule instance : rouvrir un livre alors qu’Immersive Reader tourne l'ouvre dans la fenêtre existante.
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -233,10 +248,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         // Couvertures : lues sur un fil de travail, jamais sur celui de l'interface.
-        .register_asynchronous_uri_scheme_protocol("folio", |ctx, req, responder| {
+        .register_asynchronous_uri_scheme_protocol("reader", |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let uri = req.uri().clone();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(serve_folio(&app, &uri)));
+            tauri::async_runtime::spawn_blocking(move || responder.respond(serve_reader(&app, &uri)));
         })
         .setup(move |app| {
             let data = match &smoke {
@@ -244,13 +259,16 @@ pub fn run() {
                 None => app.path().app_data_dir()?,
             };
             std::fs::create_dir_all(&data)?;
+            if smoke.is_none() {
+                migrate_from_folio(&data);
+            }
             let lib = Library::open(&data);
             let books: pageserver::Books = Arc::new(Mutex::new(HashMap::new()));
             let server = pageserver::PageServer::start(books.clone())?;
             app.manage(AppState { books, page_base: server.base, next: AtomicU32::new(1), lib, pending: Mutex::new(pending), smoke: smoke.clone() });
 
             let mut win = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-                .title("Folio")
+                .title("Immersive Reader")
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(760.0, 540.0)
                 .background_color(tauri::window::Color(0x2a, 0x1a, 0x12, 0xff));
@@ -279,7 +297,7 @@ pub fn run() {
             smoke_report
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Folio")
+        .expect("error while building Immersive Reader")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // Dernière écriture de la bibliothèque avant de quitter.
@@ -296,8 +314,8 @@ mod tests {
     fn finds_book_in_args() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("t.cbz"), b"x").unwrap();
-        let args = vec!["folio".to_string(), "--flag".into(), "t.cbz".into()];
+        let args = vec!["immersive-reader".to_string(), "--flag".into(), "t.cbz".into()];
         assert_eq!(book_from_args(&args, d.path()), Some(d.path().join("t.cbz").to_string_lossy().into_owned()));
-        assert_eq!(book_from_args(&["folio".into(), "missing.pdf".into()], d.path()), None);
+        assert_eq!(book_from_args(&["immersive-reader".into(), "missing.pdf".into()], d.path()), None);
     }
 }

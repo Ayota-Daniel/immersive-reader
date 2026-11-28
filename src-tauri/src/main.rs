@@ -10,5 +10,5 @@ fn main() {
         // Encore un seul fil d'exécution à ce stade : modifier l'environnement est sûr.
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
-    folio_lib::run()
+    immersive_reader_lib::run()
 }

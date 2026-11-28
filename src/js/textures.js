@@ -1,5 +1,5 @@
 /* ============================================================================================
-   Folio — textures.js : LE CACHE DES IMAGES DE PAGES
+   Immersive Reader — textures.js : LE CACHE DES IMAGES DE PAGES
    ============================================================================================
 
    La carte graphique ne peut pas garder toutes les pages d'un tome en haute définition. Ce cache :
@@ -17,7 +17,7 @@
    ============================================================================================ */
 (function () {
   'use strict';
-  const F = (window.Folio = window.Folio || {});
+  const F = (window.Reader = window.Reader || {});
   const T = window.THREE;
   const PAPER = '#f6f3ea';
 

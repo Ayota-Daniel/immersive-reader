@@ -1,16 +1,16 @@
 //! Essai sur de vrais livres, avec mesure des temps :
-//!   FOLIO_TEST_BOOKS="/chemin/tome.cbz:/chemin/doc.pdf" cargo test --release -p folio --test real_books -- --nocapture
+//!   IMMERSIVE_TEST_BOOKS="/chemin/tome.cbz:/chemin/doc.pdf" cargo test --release -p immersive-reader --test real_books -- --nocapture
 //! Sans la variable, le test ne fait rien.
 
 use std::path::Path;
 use std::time::Instant;
 
-use folio_lib::books::Book;
+use immersive_reader_lib::books::Book;
 
 #[test]
 fn render_real_books() {
-    let Ok(list) = std::env::var("FOLIO_TEST_BOOKS") else {
-        eprintln!("FOLIO_TEST_BOOKS not set: skipped");
+    let Ok(list) = std::env::var("IMMERSIVE_TEST_BOOKS") else {
+        eprintln!("IMMERSIVE_TEST_BOOKS not set: skipped");
         return;
     };
     for path in list.split(':').filter(|p| !p.is_empty()) {

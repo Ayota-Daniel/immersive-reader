@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lance une commande (Folio en mode auto-test) et mesure son arbre de processus.
+"""Lance une commande (Immersive Reader en mode auto-test) et mesure son arbre de processus.
 
   python3 -I scripts/measure.py --out DIR [--shots 3,6,9] -- commande args...
 
