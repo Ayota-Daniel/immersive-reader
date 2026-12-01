@@ -197,6 +197,8 @@ input[type="range"]::-moz-range-thumb { width: 8px; height: 8px; border-radius: 
   --c-bg: #f8f6f1; --c-ink: #26231f; --c-muted: #8d877d; --c-line: rgba(38, 35, 31, .1); --c-gold: #d9892b;
   --c-card: #efebe3; --c-shadow: rgba(40, 28, 14, .22);
   --c-title: var(--serif), "Noto Serif CJK JP", "Noto Sans CJK JP";
+  /* Mise en page : marge latérale, largeur de la fiche et écart entre la grille et la fiche. */
+  --pad: clamp(20px, 4vw, 58px); --dw: clamp(250px, 30vw, 430px); --dgap: clamp(26px, 3.4vw, 48px);
   position: fixed; inset: 0; z-index: 20;
   display: flex; flex-direction: column;
   background: var(--c-bg); color: var(--c-ink);
@@ -213,7 +215,7 @@ body[data-theme="night"] #library {
 #library > * { transform: translateY(10px); transition: transform .55s var(--ease); will-change: transform; }
 body.lib-open #library > * { transform: none; }
 
-.lib-top { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 34px clamp(24px, 4vw, 58px) 0; }
+.lib-top { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 34px var(--pad) 0; }
 .brand { display: flex; align-items: baseline; gap: 20px; min-width: 0; }
 .brand .logo { font: 500 12px/1 var(--serif); letter-spacing: .32em; text-transform: uppercase; white-space: nowrap; }
 .brand .sep { align-self: center; width: 1px; height: 26px; background: var(--c-line); }
@@ -242,7 +244,7 @@ body.lib-open #library > * { transform: none; }
 #libFolder { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--c-line); }
 #libFolder span { display: block; padding: 4px 12px 6px; font-size: 12px; color: var(--c-muted); overflow-wrap: anywhere; }
 
-.lib-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin: 46px clamp(24px, 4vw, 58px) 0; width: calc(100% - 2 * clamp(24px, 4vw, 58px) - min(29vw, 440px) - 48px); min-width: 0; }
+.lib-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 18px; margin: 46px var(--pad) 0; width: calc(100% - 2 * var(--pad) - var(--dw) - var(--dgap)); min-width: 0; }
 .tabs { display: flex; gap: clamp(18px, 3.4vw, 46px); overflow-x: auto; scrollbar-width: none; }
 .tabs button { position: relative; padding: 0 2px 11px; font: 14px var(--serif); color: var(--c-muted); white-space: nowrap; transition: color .2s; }
 .tabs button:hover { color: var(--c-ink); }
@@ -255,8 +257,10 @@ body.lib-open #library > * { transform: none; }
 }
 .sort select option { background: var(--c-bg); color: var(--c-ink); }
 
-.lib-body { flex: 1; min-height: 0; display: flex; gap: 48px; padding: 0 clamp(24px, 4vw, 58px); }
-.lib-scroll { flex: 1; min-width: 0; overflow-y: auto; padding: 34px 6px 60px 0; scrollbar-width: thin; scrollbar-color: var(--c-line) transparent; }
+.lib-body { flex: 1; min-height: 0; display: flex; gap: var(--dgap); padding: 0 var(--pad); }
+/* Marges latérales de 10 px (compensées) : l'ombre des couvertures n'est pas rognée, et pas de barre de
+   défilement horizontale. */
+.lib-scroll { flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; padding: 34px 10px 60px; margin: 0 -10px; scrollbar-width: thin; scrollbar-color: var(--c-line) transparent; }
 #grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(118px, 9.6vw, 165px), 1fr)); gap: 26px 26px; }
 /* Les couvertures hors de la vue ne sont ni mises en page ni dessinées (grandes bibliothèques). Cette
    « containment » rogne ce qui dépasse de la case : la marge intérieure laisse la place à l'ombre. */
@@ -285,7 +289,7 @@ body.lib-open #library > * { transform: none; }
 #libEmpty { margin: 12vh auto 0; max-width: 44ch; text-align: center; font: italic 18px/1.6 var(--serif); color: var(--c-muted); }
 #libEmpty:empty { display: none; }
 
-#detail { flex: none; width: min(29vw, 440px); overflow-y: auto; padding: 0 2px 50px; margin-top: -50px; scrollbar-width: none; }
+#detail { flex: none; width: var(--dw); overflow-y: auto; padding: 0 2px 50px; margin-top: -50px; scrollbar-width: none; }
 #detail .d-cover { width: 100%; aspect-ratio: 3 / 4; background: var(--c-card) center / cover no-repeat; border-radius: 2px; box-shadow: 0 2px 5px rgba(0, 0, 0, .12), 0 30px 44px -26px var(--c-shadow); }
 #detail .d-cover.blank { display: grid; place-items: center; font: 26px/1.3 var(--c-title); color: var(--c-muted); padding: 30px; text-align: center; overflow-wrap: anywhere; }
 #detail .d-title { margin-top: 34px; font: 400 clamp(26px, 2.5vw, 38px)/1.15 var(--c-title); letter-spacing: .02em; overflow-wrap: anywhere; }
@@ -310,28 +314,44 @@ body.lib-open #library > * { transform: none; }
 #detail .d-none { margin-top: 50px; font: italic 16px/1.6 var(--serif); color: var(--c-muted); }
 #detail:not(.empty) .d-none, #detail.empty > :not(.d-none) { display: none; }
 
-#detail .d-close { display: none; }
+#detail .d-close, .d-scrim { display: none; }
 /* Une couverture choisie se signale par son trait doré (et se soulève au clavier) : pas de cadre en plus,
    qui resterait en place quand la couverture monte. */
 #grid .open:focus-visible { outline: none; }
 
-/* Fenêtre étroite : la fiche glisse par-dessus la grille quand on choisit un livre (bouton ✕ ou clic à côté
-   pour la refermer) ; le choix pièce / couvertures reste dans l'en-tête. */
-@media (max-width: 980px) {
+/* Largeur moyenne : toujours deux colonnes (grille + fiche), en plus serré. */
+@media (max-width: 1100px) {
+  #library { --dw: clamp(240px, 32vw, 340px); }
+  #detail .d-title { margin-top: 26px; font-size: clamp(24px, 2.8vw, 30px); }
+  #detail .d-prog, #detail .d-summary, #detail .d-tags, #detail .d-actions { margin-top: 22px; }
+  #detail .d-open { padding: 9px 18px; }
+  .tabs { gap: clamp(14px, 2.2vw, 30px); }
+}
+
+/* Fenêtre étroite : la fiche devient un volet (comme un « sheet ») qui glisse depuis la droite quand on
+   choisit un livre, au-dessus d'un voile ; ✕, Échap ou un clic sur le voile le referment.
+   Le corps de la Collection n'est alors plus animé : une transformation sur un parent enfermerait le
+   volet (position fixe et superposition calculées par rapport à ce parent, voile par-dessus le volet). */
+@media (max-width: 719px) {
   .lib-bar { width: auto; }
-  #detail {
-    position: fixed; top: 0; right: 0; bottom: 0; z-index: 4; width: min(400px, 100%); margin: 0;
-    padding: 64px 28px 40px; background: var(--c-bg); box-shadow: -30px 0 60px -30px var(--c-shadow);
-    transform: translateX(105%); visibility: hidden;
-    transition: transform .45s var(--ease), visibility 0s linear .45s;
+  #library > .lib-body { transform: none; will-change: auto; }
+  .d-scrim {
+    display: block; position: fixed; inset: 0; z-index: 3; background: rgba(10, 6, 3, .38);
+    opacity: 0; visibility: hidden; transition: opacity .3s, visibility 0s linear .3s;
   }
-  #library.sheet #detail { transform: none; visibility: visible; transition: transform .45s var(--ease); }
-  #detail .d-close { display: grid; position: absolute; top: 18px; right: 18px; color: var(--c-ink); }
+  #library.sheet .d-scrim { opacity: 1; visibility: visible; transition: opacity .3s; }
+  #detail {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 4; width: min(400px, calc(100vw - 44px)); margin: 0;
+    padding: 60px 26px 36px; background: var(--c-bg); border-left: 1px solid var(--c-line);
+    box-shadow: -24px 0 48px -20px var(--c-shadow);
+    transform: translateX(100%); visibility: hidden;
+    transition: transform .4s var(--ease), visibility 0s linear .4s;
+  }
+  #library.sheet #detail { transform: none; visibility: visible; transition: transform .4s var(--ease); }
+  #detail .d-close { display: grid; position: absolute; top: 14px; right: 14px; color: var(--c-ink); }
   #detail .d-close:hover { background: var(--c-line); }
-  #detail .d-cover { width: min(100%, 38vh); margin: 0 auto; }
-  #detail .d-title { margin-top: 26px; }
-  #library::after { content: ""; position: fixed; inset: 0; z-index: 3; background: rgba(10, 6, 3, .28); opacity: 0; pointer-events: none; transition: opacity .35s; }
-  #library.sheet::after { opacity: 1; pointer-events: auto; }
+  #detail .d-cover { width: min(100%, 34vh); margin: 0 auto; }
+  #detail .d-title { margin-top: 24px; }
 }
 @media (max-width: 860px) {
   .brand .logo, .brand .sep { display: none; }

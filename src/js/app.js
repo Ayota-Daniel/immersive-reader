@@ -364,7 +364,7 @@ window.Reader.start = function () {
   const searchText = (rec) => { const m = rec.meta || {}; return [rec.title, rec.name, m.series, m.title, m.writer, (m.genres || []).join(' ')].join(' ').toLowerCase(); };
 
   let selKey = null;   // livre dont la fiche est affichée à droite
-  const narrow = window.matchMedia('(max-width: 980px)');   // fiche en volet glissant (voir style.css)
+  const narrow = window.matchMedia('(max-width: 719px)');   // fiche en volet glissant (voir style.css)
   /** Remplit une couverture de la grille. */
   function paintCard(li, rec) {
     const d = describe(rec);
@@ -496,7 +496,7 @@ window.Reader.start = function () {
       const prog = el('span', 'prog');
       prog.append(el('i'));
       open.append(el('span', 'cover'), el('span', 'cap'), prog);
-      open.addEventListener('click', () => { select(rec.key); if (narrow.matches) $('library').classList.add('sheet'); });
+      open.addEventListener('click', () => { select(rec.key); if (narrow.matches) openSheet(); });
       open.addEventListener('focus', () => { if (selKey !== rec.key) select(rec.key); });
       open.addEventListener('dblclick', () => openRecord(rec));
       li.append(open);
@@ -612,6 +612,11 @@ window.Reader.start = function () {
   function openShelfOrCovers() {
     if (prefs.libMode === 'room' && enterShelf()) return;
     openLibrary();
+  }
+  /** Fenêtre étroite : la fiche glisse en volet ; le bouton ✕ reçoit le focus (Échap referme aussi). */
+  function openSheet() {
+    $('library').classList.add('sheet');
+    setTimeout(() => document.querySelector('#detail .d-close').focus({ preventScroll: true }), 60);
   }
   function closeLibrary() {
     $('library').classList.remove('sheet');
@@ -920,7 +925,9 @@ window.Reader.start = function () {
   $('closeLib').addEventListener('click', closeLibrary);
   document.querySelector('#detail .d-close').addEventListener('click', () => $('library').classList.remove('sheet'));
   // Clic à côté de la fiche (sur le voile, qui appartient à #library) : elle se referme.
-  $('library').addEventListener('click', (e) => { if (e.target === $('library')) $('library').classList.remove('sheet'); });
+  document.querySelector('#library .d-scrim').addEventListener('click', () => $('library').classList.remove('sheet'));
+  // La fenêtre s'élargit : plus de volet, la fiche reprend sa colonne.
+  narrow.addEventListener('change', () => { if (!narrow.matches) $('library').classList.remove('sheet'); });
   $('libView').addEventListener('click', () => {
     prefs.libMode = prefs.libMode === 'room' ? 'covers' : 'room';
     savePrefs();
