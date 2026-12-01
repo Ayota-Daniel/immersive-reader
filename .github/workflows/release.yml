@@ -4,8 +4,8 @@
 # Déclenchement : pousser une étiquette de version, par exemple
 #   git tag v0.1.0 && git push origin v0.1.0
 # (ou bouton « Run workflow » dans l'onglet Actions, en indiquant l'étiquette).
-# La Release est créée en brouillon ; elle est publiée automatiquement quand les quatre
-# constructions ont réussi.
+# La Release est créée une fois, en brouillon ; elle est publiée automatiquement quand les
+# quatre constructions ont réussi.
 name: Release
 
 on:
@@ -24,7 +24,34 @@ env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  # La Release (brouillon) est créée une seule fois ici. Sans cela, les constructions qui finissent
+  # en même temps en créaient chacune une, et les fichiers se retrouvaient répartis entre plusieurs.
+  create:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.release.outputs.id }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: |
+            Installateurs d'Immersive Reader ${{ env.TAG }}.
+
+            - **Windows** : `…_x64-setup.exe` (ou `.msi`)
+            - **macOS** : `…_aarch64.dmg` (Apple Silicon) ou `…_x64.dmg` (Intel). L'application n'est pas
+              signée : au premier lancement, clic droit → Ouvrir, ou `xattr -cr "/Applications/Immersive Reader.app"`.
+            - **Linux** : `.AppImage` (toutes distributions), `.deb` (Debian, Ubuntu) ou `.rpm` (Fedora, openSUSE).
+
+            Les PDF ne s'ouvrent pour l'instant que sous Linux (poppler) ; CBZ et CBR fonctionnent partout.
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Immersive Reader $TAG" --notes "$NOTES"
+          fi
+          echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$TAG\")][0].id")" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: create
     strategy:
       fail-fast: false
       matrix:
@@ -76,26 +103,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ env.TAG }}
-          releaseName: 'Immersive Reader ${{ env.TAG }}'
-          releaseBody: |
-            Installateurs d'Immersive Reader ${{ env.TAG }}.
-
-            - **Windows** : `…_x64-setup.exe` (ou `.msi`)
-            - **macOS** : `…_aarch64.dmg` (Apple Silicon) ou `…_x64.dmg` (Intel). L'application n'est pas
-              signée : au premier lancement, clic droit → Ouvrir, ou `xattr -cr "/Applications/Immersive Reader.app"`.
-            - **Linux** : `.AppImage` (toutes distributions), `.deb` (Debian, Ubuntu) ou `.rpm` (Fedora, openSUSE).
-
-            Les PDF ne s'ouvrent pour l'instant que sous Linux (poppler) ; CBZ et CBR fonctionnent partout.
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.create.outputs.id }}
           args: ${{ matrix.args }}
 
   publish:
-    needs: build
+    needs: [create, build]
     runs-on: ubuntu-latest
     steps:
       - name: Publish the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          ID: ${{ needs.create.outputs.id }}
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false --jq .html_url
