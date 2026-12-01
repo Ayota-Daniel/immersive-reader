@@ -6,6 +6,7 @@
   "description": "Lecteur de PDF, de CBZ et de CBR qui se manipule comme un vrai livre — Tauri + Rust.",
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",
+    "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "cargo test --workspace --release",
