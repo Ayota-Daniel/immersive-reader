@@ -1,6 +1,6 @@
 [package]
 name = "immersive-reader"
-version = "2.0.0"
+version = "0.1.0"
 description = "Immersive Reader — lecteur de PDF et de CBZ qui se manipule comme un vrai livre (Tauri + Rust)"
 edition = "2021"
 default-run = "immersive-reader"

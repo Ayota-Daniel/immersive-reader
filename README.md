@@ -53,6 +53,22 @@ npm run build
 Ouvrir directement un livre : `immersive-reader /chemin/tome.cbz`. Si Immersive Reader tourne déjà, le livre s'ouvre dans
 la fenêtre existante.
 
+### Publier une version (Windows, macOS, Linux)
+
+Les installateurs sont construits par GitHub Actions (`.github/workflows/release.yml`), sur des machines
+Linux, Windows et macOS. La version se change à quatre endroits, qui doivent concorder :
+`package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` et `physics/Cargo.toml`.
+Ensuite on pousse une étiquette `v` + version :
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Le workflow construit `.AppImage`, `.deb`, `.rpm` (Linux), `.exe` et `.msi` (Windows), `.dmg` (macOS
+Apple Silicon et Intel), les dépose dans une Release en brouillon, puis la publie quand tout a réussi
+(onglet « Actions » pour suivre, environ 20 minutes). Les versions macOS et Windows ne sont pas signées.
+
 ---
 
 ## 2. La pièce 3D et la Collection
